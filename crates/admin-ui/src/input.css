@@ -1015,3 +1015,264 @@ body {
     background-color: var(--surface-container-low);
     z-index: 1000;
 }
+
+/* ============================================
+   25. FLATPICKR THEME
+   ============================================ */
+.flatpickr-calendar {
+    background: var(--surface-container-lowest);
+    border: 1px solid var(--outline-variant);
+    border-radius: var(--radius-xl);
+    box-shadow: 0 20px 40px rgba(38, 24, 22, 0.18);
+    color: var(--on-surface);
+    font-family: var(--font-family-body);
+    font-size: var(--text-body-sm);
+}
+
+.flatpickr-calendar::before,
+.flatpickr-calendar::after {
+    display: none;
+}
+
+.flatpickr-input[readonly] {
+    cursor: pointer;
+}
+
+.flatpickr-months .flatpickr-month {
+    color: var(--on-surface);
+    fill: var(--on-surface);
+    height: 34px;
+}
+
+.flatpickr-current-month {
+    font-size: var(--text-label-xs);
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    padding-top: 5px;
+    text-transform: uppercase;
+}
+
+.flatpickr-current-month .flatpickr-monthDropdown-months {
+    background: transparent;
+    color: var(--on-surface);
+    font-weight: 700;
+}
+
+.flatpickr-current-month .flatpickr-monthDropdown-months .flatpickr-monthDropdown-month {
+    background: var(--surface-container-lowest);
+    color: var(--on-surface);
+}
+
+.flatpickr-current-month input.cur-year {
+    color: var(--on-surface);
+    font-weight: 700;
+}
+
+.flatpickr-current-month .cur-month {
+    color: var(--on-surface);
+}
+
+.flatpickr-months .flatpickr-prev-month,
+.flatpickr-months .flatpickr-next-month {
+    color: var(--on-surface-variant);
+    fill: var(--on-surface-variant);
+    padding: 8px;
+    top: 2px;
+}
+
+.flatpickr-months .flatpickr-prev-month:hover,
+.flatpickr-months .flatpickr-next-month:hover {
+    color: var(--primary);
+    fill: var(--primary);
+}
+
+.flatpickr-weekdays {
+    background: transparent;
+}
+
+span.flatpickr-weekday {
+    color: var(--on-surface-variant);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    opacity: 0.6;
+    text-transform: uppercase;
+}
+
+.flatpickr-day {
+    border-radius: var(--radius-lg);
+    color: var(--on-surface);
+    font-size: var(--text-body-sm);
+    font-weight: 500;
+}
+
+.flatpickr-day:hover,
+.flatpickr-day:focus {
+    background: var(--surface-container);
+    border-color: transparent;
+    color: var(--on-surface);
+}
+
+.flatpickr-day.today {
+    border-color: var(--primary-fixed-dim);
+    color: var(--primary);
+    font-weight: 700;
+}
+
+.flatpickr-day.today:hover {
+    background: var(--surface-container);
+    border-color: var(--primary-fixed-dim);
+    color: var(--primary);
+}
+
+.flatpickr-day.selected,
+.flatpickr-day.startRange,
+.flatpickr-day.endRange,
+.flatpickr-day.selected.inRange,
+.flatpickr-day.selected:focus,
+.flatpickr-day.selected:hover {
+    background: var(--primary);
+    border-color: var(--primary);
+    box-shadow: none;
+    color: var(--on-primary);
+    font-weight: 700;
+}
+
+.flatpickr-day.prevMonthDay,
+.flatpickr-day.nextMonthDay {
+    color: var(--on-surface-variant);
+    opacity: 0.3;
+}
+
+.flatpickr-day.prevMonthDay:hover,
+.flatpickr-day.nextMonthDay:hover {
+    background: var(--surface-container);
+    color: var(--on-surface);
+    opacity: 0.7;
+}
+
+.flatpickr-day.flatpickr-disabled,
+.flatpickr-day.flatpickr-disabled:hover {
+    background: transparent;
+    color: var(--on-surface-variant);
+    opacity: 0.2;
+}
+
+.flatpickr-calendar.hasTime .flatpickr-time {
+    align-items: center;
+    border-top: 1px solid var(--outline-variant);
+    display: flex;
+    gap: 2px;
+    height: auto;
+    justify-content: center;
+    line-height: normal;
+    margin-top: 6px;
+    max-height: none;
+    overflow: visible;
+    padding: 18px 0 2px;
+}
+
+.flatpickr-time .numInputWrapper,
+.flatpickr-time.hasSeconds .numInputWrapper,
+.flatpickr-time.time24hr .numInputWrapper {
+    background: var(--surface-container-lowest);
+    border: 1px solid var(--outline-variant);
+    border-radius: var(--radius-lg);
+    flex: 0 0 58px;
+    float: none;
+    height: 34px;
+    position: relative;
+    transition:
+        background-color 0.15s ease,
+        border-color 0.15s ease;
+    width: 58px;
+}
+
+.flatpickr-time .numInputWrapper:hover {
+    background: var(--surface-container-low);
+    border-color: var(--outline);
+}
+
+.flatpickr-time .numInputWrapper:focus-within {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(171, 40, 21, 0.12);
+}
+
+/* HH / MM / SS captions above each segment. */
+.flatpickr-time .numInputWrapper::before {
+    color: var(--on-surface-variant);
+    content: "HH";
+    font-family: var(--font-family-body);
+    font-size: 9px;
+    font-weight: 700;
+    left: 0;
+    letter-spacing: 0.08em;
+    opacity: 0.55;
+    pointer-events: none;
+    position: absolute;
+    right: 0;
+    text-align: center;
+    top: -15px;
+}
+
+.flatpickr-time .numInputWrapper:nth-of-type(2)::before {
+    content: "MM";
+}
+
+.flatpickr-time .numInputWrapper:nth-of-type(3)::before {
+    content: "SS";
+}
+
+.flatpickr-time input,
+.flatpickr-time input:hover,
+.flatpickr-time input:focus {
+    background: transparent;
+    border: 0;
+    caret-color: var(--primary);
+    color: var(--on-surface);
+    font-family: var(--font-family-code);
+    font-size: var(--text-code-md);
+    font-weight: 500;
+    height: 100%;
+    line-height: 32px;
+    padding: 0;
+    text-align: center;
+}
+
+.flatpickr-time input.flatpickr-hour {
+    font-weight: 600;
+}
+
+.flatpickr-time input::selection {
+    background: var(--primary);
+    color: var(--on-primary);
+}
+
+/* The fields are typeable; hide Flatpickr's tiny default spinner arrows. */
+.flatpickr-time .numInputWrapper span {
+    display: none;
+}
+
+.flatpickr-time .flatpickr-time-separator {
+    color: var(--on-surface-variant);
+    float: none;
+    font-family: var(--font-family-code);
+    font-size: var(--text-code-md);
+    font-weight: 600;
+    height: auto;
+    line-height: 1;
+    padding: 0 1px;
+    width: auto;
+}
+
+.flatpickr-time .flatpickr-am-pm {
+    border-radius: var(--radius-lg);
+    color: var(--on-surface-variant);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.flatpickr-time .flatpickr-am-pm:hover,
+.flatpickr-time .flatpickr-am-pm:focus {
+    background: var(--surface-container);
+}

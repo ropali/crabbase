@@ -250,7 +250,11 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                     && !f.required
                                     && matches!(
                                         dt.as_str(),
-                                        "datetime" | "autodatetime" | "autodate" | "geopoint"
+                                        "datetime"
+                                            | "date"
+                                            | "autodatetime"
+                                            | "autodate"
+                                            | "geopoint"
                                     )
                                 {
                                     serde_json::Value::Null
@@ -484,7 +488,7 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                         "file" => "attach_file",
                                                         "select" => "list",
                                                         "geopoint" => "location_on",
-                                                        "datetime" | "autodatetime" | "autodate" => "schedule",
+                                                        "datetime" | "date" | "autodatetime" | "autodate" => "schedule",
                                                         "richtext" | "editor" => "article",
                                                         _ => "text_fields",
                                                     };
@@ -542,6 +546,23 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                                 </label>
                                                                 <input class="w-full bg-surface-container-low border border-outline-variant rounded p-3 font-body-sm text-body-sm text-on-surface-variant/70 cursor-not-allowed outline-none" type="text" value={"(Auto-generated timestamp)"} disabled=true />
                                                             </div>
+                                                        }
+                                                    } else if dt == "datetime" || dt == "date" {
+                                                        let on_datetime_change = {
+                                                            let on_dynamic_field_change = on_dynamic_field_change.clone();
+                                                            let key = key.clone();
+                                                            Callback::from(move |val: String| {
+                                                                on_dynamic_field_change.emit((key.clone(), val));
+                                                            })
+                                                        };
+                                                        html! {
+                                                            <crate::components::DateTimeField
+                                                                key={f.name.clone()}
+                                                                label={label_text}
+                                                                value={current_val}
+                                                                required={f.required}
+                                                                on_change={on_datetime_change}
+                                                            />
                                                         }
                                                     } else if dt == "geopoint" {
                                                         html! {
@@ -841,7 +862,6 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                         };
                                                         let placeholder = match dt.as_str() {
                                                             "select" => "Select or enter value...".to_string(),
-                                                            "datetime" => "YYYY-MM-DDTHH:MM:SSZ".to_string(),
                                                             _ => format!("Enter {}...", f.name),
                                                         };
                                                         html! {
