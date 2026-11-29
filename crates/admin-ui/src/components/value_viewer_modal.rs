@@ -97,6 +97,7 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
         "number" => "123",
         "relation" => "link",
         "datetime" | "autodatetime" | "autodate" => "schedule",
+        "date" => "calendar_today",
         "file" => "attach_file",
         "select" => "list",
         "geopoint" => "location_on",

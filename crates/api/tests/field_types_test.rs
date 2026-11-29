@@ -7,7 +7,7 @@
 //!   4. Bool         ("bool" / "boolean")
 //!   5. Email        ("email")
 //!   6. Url          ("url")
-//!   7. Datetime     ("datetime" / "date")
+//!   7. Datetime     ("datetime")
 //!   8. AutoDatetime ("autodate" / "autodatetime")
 //!   9. File         ("file")
 //!  10. Relation     ("relation" -> foreign key UUID)

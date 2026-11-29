@@ -54,6 +54,7 @@ curl -X POST http://localhost:8989/api/collections \
       { "name": "email",   "data_type": "Email" },
       { "name": "url",     "data_type": "Url" },
       { "name": "starts_at","data_type": "Datetime" },
+      { "name": "due_date", "data_type": "Date" },
       { "name": "published_at", "data_type": "autodate" },
       { "name": "meta",    "data_type": "Json" },
       { "name": "status",  "data_type": "Select" },
@@ -78,6 +79,7 @@ The `Relation` field requires the `categories` collection to exist first; create
 | `Email` | `TEXT` | |
 | `Url` | `TEXT` | |
 | `Datetime` | `TIMESTAMPTZ` | Returned as RFC-3339 strings |
+| `Date` | `DATE` | Date only; returned as `YYYY-MM-DD` |
 | `AutoDatetime` | `TIMESTAMPTZ DEFAULT now()` | Set automatically on insert. Pass as the legacy string `"autodate"` (or `"autodatetime"`) — the plain variant name is not accepted as a string |
 | `File` | `TEXT` | Stores the uploaded record ID or storage key from `/api/collections/{name}/records/upload`. See [Files & uploads](files-and-uploads.md) |
 | `Relation` | `UUID` + FK | Requires `"related_to": "<other-collection-name>"`; target must exist first |
@@ -85,7 +87,7 @@ The `Relation` field requires the `categories` collection to exist first; create
 | `Json` | `TEXT` | JSON viewer in admin UI |
 | `GeoPoint` | `TEXT` | Placeholder — not a real geometry type yet |
 
-Legacy aliases are accepted for compatibility: `text`, `richtext`/`editor`, `int`/`integer`, `bool`/`boolean`, `date`, `autodate`, etc. (case-insensitive).
+Legacy aliases are accepted for compatibility: `text`, `richtext`/`editor`, `int`/`integer`, `bool`/`boolean`, `date` (date-only), `datetime`, `autodate`, etc. (case-insensitive).
 
 ### Column options
 

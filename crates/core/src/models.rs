@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Deserializer, Serialize, de::Error as DeError};
 use serde_json::{Number, Value};
 use sqlx::postgres::PgRow;
@@ -66,6 +66,9 @@ impl Record {
         }
         if let Ok(v) = row.try_get::<chrono::DateTime<chrono::Utc>, _>(col_name) {
             return Value::String(v.to_rfc3339());
+        }
+        if let Ok(v) = row.try_get::<chrono::NaiveDate, _>(col_name) {
+            return Value::String(v.format("%Y-%m-%d").to_string());
         }
         if let Ok(v) = row.try_get::<serde_json::Value, _>(col_name) {
             return v;
@@ -178,6 +181,7 @@ pub enum DataTypes {
     Bool,
     Email,
     Url,
+    Date,
     Datetime,
     AutoDatetime(String),
     File,
@@ -199,6 +203,7 @@ impl DataTypes {
             | Self::Json
             | Self::GeoPoint => "TEXT".to_owned(), // TODO: Handle the Geo point data type properly
             Self::Datetime | Self::AutoDatetime(_) => "TIMESTAMPTZ".to_owned(),
+            Self::Date => "DATE".to_owned(),
             DataTypes::Number => "BIGINT".to_owned(),
             DataTypes::Bool => "BOOLEAN".to_owned(),
             DataTypes::Relation => "UUID".to_owned(),
@@ -328,7 +333,8 @@ where
             "RICHTEXT" | "EDITOR" => Ok(DataTypes::RichText),
             "INTEGER" | "INT" | "NUMBER" => Ok(DataTypes::Number),
             "BOOLEAN" | "BOOL" => Ok(DataTypes::Bool),
-            "DATE" | "DATETIME" => Ok(DataTypes::Datetime),
+            "DATE" => Ok(DataTypes::Date),
+            "DATETIME" => Ok(DataTypes::Datetime),
             "AUTODATE" | "AUTODATETIME" => Ok(DataTypes::AutoDatetime("now".to_string())),
             "EMAIL" => Ok(DataTypes::Email),
             "URL" => Ok(DataTypes::Url),
@@ -386,6 +392,7 @@ pub enum TypedValue {
     NumberInt(i64),
     NumberFloat(f64),
     Bool(bool),
+    Date(NaiveDate),
     Datetime(DateTime<Utc>),
     Uuid(Uuid),
     Json(Value),
@@ -561,6 +568,18 @@ impl Column {
                 },
                 Value::Number(n) => Ok(TypedValue::Bool(n.as_i64().unwrap_or(0) != 0)),
                 _ => Err(format!("field '{}' must be a boolean", self.name)),
+            },
+
+            DataTypes::Date => match val {
+                Value::String(s) => NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
+                    .map(TypedValue::Date)
+                    .map_err(|_| {
+                        format!(
+                            "field '{}' must be a valid date in YYYY-MM-DD format",
+                            self.name
+                        )
+                    }),
+                _ => Err(format!("field '{}' must be a date string", self.name)),
             },
 
             DataTypes::Datetime | DataTypes::AutoDatetime(_) => match val {
@@ -913,7 +932,7 @@ mod tests {
             (r#"{"name":"c","type":"NUMBER"}"#, DataTypes::Number),
             (r#"{"name":"c","type":"BOOLEAN"}"#, DataTypes::Bool),
             (r#"{"name":"c","type":"BOOL"}"#, DataTypes::Bool),
-            (r#"{"name":"c","type":"DATE"}"#, DataTypes::Datetime),
+            (r#"{"name":"c","type":"DATE"}"#, DataTypes::Date),
             (r#"{"name":"c","type":"DATETIME"}"#, DataTypes::Datetime),
             (r#"{"name":"c","type":"EMAIL"}"#, DataTypes::Email),
             (r#"{"name":"c","type":"URL"}"#, DataTypes::Url),
@@ -1389,5 +1408,55 @@ mod tests {
             col.validate_file_upload("whatever.bin", "text/plain", 999)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn test_date_type_maps_to_postgres_date() {
+        assert_eq!(DataTypes::Date.to_db_type(), "DATE");
+
+        let col = Column {
+            name: "due_date".into(),
+            data_type: DataTypes::Date,
+            ..Default::default()
+        };
+        assert_eq!(col.to_sql_definition(), "\"due_date\" DATE");
+    }
+
+    #[test]
+    fn test_coerce_value_date() {
+        let col = Column {
+            name: "due_date".into(),
+            data_type: DataTypes::Date,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            col.coerce_value(&serde_json::json!("2026-09-01")).unwrap(),
+            TypedValue::Date(NaiveDate::from_ymd_opt(2026, 9, 1).unwrap())
+        );
+        assert_eq!(
+            col.coerce_value(&serde_json::json!(null)).unwrap(),
+            TypedValue::Null(DataTypes::Date)
+        );
+        assert!(
+            col.coerce_value(&serde_json::json!("2026-09-01T12:00:00Z"))
+                .is_err()
+        );
+        assert!(col.coerce_value(&serde_json::json!("not-a-date")).is_err());
+        assert!(col.coerce_value(&serde_json::json!(12345)).is_err());
+
+        let required = Column {
+            name: "due_date".into(),
+            data_type: DataTypes::Date,
+            required: true,
+            ..Default::default()
+        };
+        assert!(required.coerce_value(&serde_json::json!(null)).is_err());
+    }
+
+    #[test]
+    fn test_deserialize_canonical_date_is_date_only() {
+        let col: Column = serde_json::from_str(r#"{"name":"due_date","type":"Date"}"#).unwrap();
+        assert_eq!(col.data_type, DataTypes::Date);
     }
 }

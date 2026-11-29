@@ -688,7 +688,12 @@ impl RecordsRepository {
                 field: None,
             })?;
 
-            let mut compiler = RulesSqlCompiler::new(sql_context.clone());
+            let mut compiler = RulesSqlCompiler::new(sql_context.clone()).with_column_types(
+                col.fields
+                    .iter()
+                    .map(|f| (f.name.clone(), f.data_type.clone()))
+                    .collect(),
+            );
 
             let sql_clause = compiler
                 .compile(&ast)

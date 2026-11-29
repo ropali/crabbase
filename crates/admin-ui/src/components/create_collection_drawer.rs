@@ -1074,6 +1074,7 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
                                                         "file" => "attach_file",
                                                         "select" => "list",
                                                         "geopoint" => "location_on",
+                                                        "date" => "calendar_today",
                                                         "datetime" | "autodatetime" | "autodate" => "schedule",
                                                         "richtext" | "editor" => "article",
                                                         _ => "text_fields",
@@ -1261,6 +1262,7 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
                                                                             <option value="Bool" selected={f_type == "Bool"}>{"Bool"}</option>
                                                                             <option value="Email" selected={f_type == "Email"}>{"Email"}</option>
                                                                             <option value="Url" selected={f_type == "Url"}>{"Url"}</option>
+                                                                            <option value="Date" selected={f_type == "Date"}>{"Date"}</option>
                                                                             <option value="Datetime" selected={f_type == "Datetime"}>{"Datetime"}</option>
                                                                             <option value="AutoDatetime" selected={f_type == "AutoDatetime" || f_type == "Autodate"}>{"AutoDatetime"}</option>
                                                                             <option value="File" selected={f_type == "File"}>{"File"}</option>
@@ -1309,6 +1311,7 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
                                                                             <option value="Bool" selected={f_type == "Bool"}>{"Bool"}</option>
                                                                             <option value="Email" selected={f_type == "Email"}>{"Email"}</option>
                                                                             <option value="Url" selected={f_type == "Url"}>{"Url"}</option>
+                                                                            <option value="Date" selected={f_type == "Date"}>{"Date"}</option>
                                                                             <option value="Datetime" selected={f_type == "Datetime"}>{"Datetime"}</option>
                                                                             <option value="AutoDatetime" selected={f_type == "AutoDatetime" || f_type == "Autodate"}>{"AutoDatetime"}</option>
                                                                             <option value="File" selected={f_type == "File"}>{"File"}</option>

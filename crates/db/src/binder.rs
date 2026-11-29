@@ -20,6 +20,9 @@ pub fn bind_typed_value(
         TypedValue::Datetime(dt) => {
             separated.push_bind(*dt); // Sends OID 1184 (TIMESTAMPTZ)
         }
+        TypedValue::Date(date) => {
+            separated.push_bind(*date); // Sends OID 1082 (DATE)
+        }
         TypedValue::Uuid(u) => {
             separated.push_bind(*u); // Sends OID 2950 (UUID)
         }
@@ -32,6 +35,9 @@ pub fn bind_typed_value(
             }
             DataTypes::Datetime | DataTypes::AutoDatetime(_) => {
                 separated.push_bind(Option::<chrono::DateTime<chrono::Utc>>::None);
+            }
+            DataTypes::Date => {
+                separated.push_bind(Option::<chrono::NaiveDate>::None);
             }
             DataTypes::Bool => {
                 separated.push_bind(Option::<bool>::None);
@@ -66,6 +72,9 @@ pub fn bind_typed_value_to_builder(
         TypedValue::Datetime(dt) => {
             builder.push_bind(*dt);
         }
+        TypedValue::Date(date) => {
+            builder.push_bind(*date);
+        }
         TypedValue::Uuid(u) => {
             builder.push_bind(*u);
         }
@@ -78,6 +87,9 @@ pub fn bind_typed_value_to_builder(
             }
             DataTypes::Datetime | DataTypes::AutoDatetime(_) => {
                 builder.push_bind(Option::<chrono::DateTime<chrono::Utc>>::None);
+            }
+            DataTypes::Date => {
+                builder.push_bind(Option::<chrono::NaiveDate>::None);
             }
             DataTypes::Bool => {
                 builder.push_bind(Option::<bool>::None);

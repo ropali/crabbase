@@ -488,7 +488,8 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                         "file" => "attach_file",
                                                         "select" => "list",
                                                         "geopoint" => "location_on",
-                                                        "datetime" | "date" | "autodatetime" | "autodate" => "schedule",
+                                                        "date" => "calendar_today",
+                                                        "datetime" | "autodatetime" | "autodate" => "schedule",
                                                         "richtext" | "editor" => "article",
                                                         _ => "text_fields",
                                                     };
@@ -561,6 +562,7 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                                 label={label_text}
                                                                 value={current_val}
                                                                 required={f.required}
+                                                                date_only={dt == "date"}
                                                                 on_change={on_datetime_change}
                                                             />
                                                         }

@@ -41,6 +41,7 @@ pub fn columns_from_schema(schema: &Collection) -> Vec<ColumnDef> {
                 }
             }
             "datetime" | "autodatetime" | "autodate" => Some("schedule"),
+            "date" => Some("calendar_today"),
             "file" => Some("attach_file"),
             "select" => Some("list"),
             "geopoint" => Some("location_on"),
@@ -62,6 +63,7 @@ pub fn columns_from_schema(schema: &Collection) -> Vec<ColumnDef> {
                         "number" => default_render(cell_val, on_view),
                         "relation" => relation_render(cell_val, is_multiple, on_view),
                         "datetime" | "autodatetime" | "autodate" => date_render(cell_val, on_view),
+                        "date" => date_render(cell_val, on_view),
                         "file" => {
                             file_render(col_name.clone(), key_clone.clone(), cell_val, on_view)
                         }

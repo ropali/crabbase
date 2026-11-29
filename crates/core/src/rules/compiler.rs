@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::models::DataTypes;
 use crate::rules::parser::Expr;
 
 #[derive(Clone, Debug, Default)]
@@ -44,6 +45,7 @@ pub struct RulesSqlCompiler {
     context: SqlContext,
     pub bindings: Vec<String>,
     pub binding_offset: usize,
+    column_types: HashMap<String, DataTypes>,
 }
 
 impl RulesSqlCompiler {
@@ -52,6 +54,7 @@ impl RulesSqlCompiler {
             context,
             bindings: Vec::new(),
             binding_offset: 0,
+            column_types: HashMap::new(),
         }
     }
 
@@ -60,6 +63,26 @@ impl RulesSqlCompiler {
             context,
             bindings: Vec::new(),
             binding_offset,
+            column_types: HashMap::new(),
+        }
+    }
+
+    /// Let the compiler know the target collection's column types so date and
+    /// datetime filter values can be cast before comparison with a typed column.
+    pub fn with_column_types(mut self, column_types: HashMap<String, DataTypes>) -> Self {
+        self.column_types = column_types;
+        self
+    }
+
+    fn date_cast_for(&self, expr: &Expr) -> Option<&'static str> {
+        let Expr::Variable(name) = expr else {
+            return None;
+        };
+
+        match self.column_types.get(name) {
+            Some(DataTypes::Date) => Some("date"),
+            Some(DataTypes::Datetime | DataTypes::AutoDatetime(_)) => Some("timestamptz"),
+            _ => None,
         }
     }
 
@@ -130,8 +153,20 @@ impl RulesSqlCompiler {
                     };
                 }
 
-                let sql_left = self.compile(left)?;
-                let sql_right = self.compile(right)?;
+                let mut sql_left = self.compile(left)?;
+                let mut sql_right = self.compile(right)?;
+
+                if matches!(op.as_str(), "=" | "!=" | "<" | "<=" | ">" | ">=") {
+                    match (self.date_cast_for(left), self.date_cast_for(right)) {
+                        (Some(cast), None) => {
+                            sql_right = format!("({})::{}", sql_right, cast);
+                        }
+                        (None, Some(cast)) => {
+                            sql_left = format!("({})::{}", sql_left, cast);
+                        }
+                        _ => {}
+                    }
+                }
 
                 match op.as_str() {
                     "=" => Ok(format!("({} = {})", sql_left, sql_right)),
@@ -376,5 +411,57 @@ mod tests {
         let res = compiler.compile(&expr);
         assert!(res.is_err());
         assert!(res.unwrap_err().contains("Unsupported operator: !!"));
+    }
+
+    #[test]
+    fn test_compile_date_and_datetime_comparisons_cast_the_value() {
+        let context = SqlContext {
+            auth: None,
+            query: HashMap::new(),
+            ..Default::default()
+        };
+        let mut column_types = HashMap::new();
+        column_types.insert("due_date".to_string(), DataTypes::Date);
+        column_types.insert("created_at".to_string(), DataTypes::Datetime);
+
+        let tokens = crate::rules::parser::tokenize(
+            "due_date >= '2026-09-01' && created_at < '2026-12-31T23:59:59Z'",
+        );
+        let expr = crate::rules::parser::RuleParser::new(tokens)
+            .parse()
+            .unwrap();
+
+        let mut compiler = RulesSqlCompiler::new(context).with_column_types(column_types);
+        let sql = compiler.compile(&expr).unwrap();
+
+        assert_eq!(
+            sql,
+            "((\"due_date\" >= ($1)::date) AND (\"created_at\" < ($2)::timestamptz))"
+        );
+        assert_eq!(
+            compiler.bindings,
+            vec!["2026-09-01".to_string(), "2026-12-31T23:59:59Z".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_compile_date_like_operator_is_not_cast() {
+        let context = SqlContext {
+            auth: None,
+            query: HashMap::new(),
+            ..Default::default()
+        };
+        let mut column_types = HashMap::new();
+        column_types.insert("due_date".to_string(), DataTypes::Date);
+
+        let tokens = crate::rules::parser::tokenize("due_date ~ '2026'");
+        let expr = crate::rules::parser::RuleParser::new(tokens)
+            .parse()
+            .unwrap();
+
+        let mut compiler = RulesSqlCompiler::new(context).with_column_types(column_types);
+        let sql = compiler.compile(&expr).unwrap();
+
+        assert_eq!(sql, "(\"due_date\" ILIKE ('%' || $1 || '%'))");
     }
 }
