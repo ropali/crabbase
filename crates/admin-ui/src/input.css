@@ -678,7 +678,88 @@ body {
 }
 
 /* ============================================
-   20. UTILITY CLASSES
+   20. THEME-AWARE SOFT VARIANTS
+   Tailwind's /opacity modifiers compile to fixed light colors, which lose
+   contrast in dark mode. These utilities derive from the live CSS variables.
+   ============================================ */
+.bg-primary-soft {
+    background-color: var(--surface-container-high);
+    background-color: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.bg-primary-faint {
+    background-color: var(--surface-container-low);
+    background-color: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+
+.border-primary-soft {
+    border-color: var(--outline-variant);
+    border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.bg-secondary-soft {
+    background-color: var(--surface-container-high);
+    background-color: color-mix(in srgb, var(--secondary) 12%, transparent);
+}
+
+.border-secondary-soft {
+    border-color: var(--outline-variant);
+    border-color: color-mix(in srgb, var(--secondary) 28%, transparent);
+}
+
+.bg-tertiary-soft {
+    background-color: var(--surface-container-high);
+    background-color: color-mix(in srgb, var(--tertiary) 14%, transparent);
+}
+
+.border-tertiary-soft {
+    border-color: var(--outline-variant);
+    border-color: color-mix(in srgb, var(--tertiary) 30%, transparent);
+}
+
+.bg-error-soft {
+    background-color: var(--error-container);
+    background-color: color-mix(in srgb, var(--error) 12%, transparent);
+}
+
+.border-error-soft {
+    border-color: var(--outline-variant);
+    border-color: color-mix(in srgb, var(--error) 30%, transparent);
+}
+
+.text-primary-theme {
+    color: var(--primary);
+}
+
+.text-secondary-theme {
+    color: var(--secondary);
+}
+
+.text-tertiary-theme {
+    color: var(--tertiary);
+}
+
+.text-error-theme {
+    color: var(--error);
+}
+
+.text-muted {
+    color: var(--on-surface-variant);
+    color: color-mix(in srgb, var(--on-surface-variant) 70%, transparent);
+}
+
+.text-subtle {
+    color: var(--on-surface-variant);
+    color: color-mix(in srgb, var(--on-surface-variant) 55%, transparent);
+}
+
+.border-soft {
+    border-color: var(--outline-variant);
+    border-color: color-mix(in srgb, var(--outline-variant) 60%, transparent);
+}
+
+/* ============================================
+   21. UTILITY CLASSES
    ============================================ */
 /* Border utilities */
 .border-t {
@@ -721,7 +802,7 @@ body {
 }
 
 /* ============================================
-   21. RESPONSIVE BREAKPOINTS
+   22. RESPONSIVE BREAKPOINTS
    ============================================ */
 @media (max-width: 768px) {
     :root {
@@ -742,7 +823,7 @@ body {
 }
 
 /* ============================================
-   22. PRINT STYLES
+   23. PRINT STYLES
    ============================================ */
 @media print {
     body {
@@ -756,7 +837,7 @@ body {
 }
 
 /* ============================================
-   23. ANIMATION KEYFRAMES
+   24. ANIMATION KEYFRAMES
    ============================================ */
 @keyframes fadeIn {
     from {
@@ -851,7 +932,7 @@ body {
 
 
 /* ============================================
-   24. EASYMDE EDITOR STYLES
+   25. EASYMDE EDITOR STYLES
    ============================================ */
 .easymde-wrapper {
     --easymde-bg: var(--surface-container-lowest);
@@ -1017,7 +1098,7 @@ body {
 }
 
 /* ============================================
-   25. FLATPICKR THEME
+   26. FLATPICKR THEME
    ============================================ */
 .flatpickr-calendar {
     background: var(--surface-container-lowest);

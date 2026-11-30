@@ -5,7 +5,8 @@ use yew::prelude::*;
 
 use crate::api::client::ApiClient;
 use crate::components::{
-    CreateRecordDrawer, DataTable, EditCollectionDrawer, EditRecordDrawer, PageHeader,
+    ApiPreviewDrawer, CreateRecordDrawer, DataTable, EditCollectionDrawer, EditRecordDrawer,
+    PageHeader,
     data_table::{CellValue, DynamicRow, schema::columns_from_schema},
 };
 use crate::models::collection::{Collection as CollectionModel, Record};
@@ -64,6 +65,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
     let is_edit_drawer_open = use_state(|| false);
     let selected_record = use_state(|| None::<DynamicRow>);
     let is_edit_record_drawer_open = use_state(|| false);
+    let is_api_preview_open = use_state(|| false);
     let err_state = use_state(|| None::<String>);
 
     let filter_query = use_state(String::new);
@@ -84,6 +86,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
         let is_edit_drawer_open = is_edit_drawer_open.clone();
         let selected_record = selected_record.clone();
         let is_edit_record_drawer_open = is_edit_record_drawer_open.clone();
+        let is_api_preview_open = is_api_preview_open.clone();
         let err_state = err_state.clone();
         let col_name = props
             .selected_collection
@@ -98,6 +101,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
             is_edit_drawer_open.set(false);
             selected_record.set(None);
             is_edit_record_drawer_open.set(false);
+            is_api_preview_open.set(false);
             || ()
         });
     }
@@ -308,6 +312,20 @@ pub fn data_page(props: &DataPageProps) -> Html {
         })
     };
 
+    let on_api_preview = {
+        let is_api_preview_open = is_api_preview_open.clone();
+        Callback::from(move |_| {
+            is_api_preview_open.set(true);
+        })
+    };
+
+    let on_api_preview_close = {
+        let is_api_preview_open = is_api_preview_open.clone();
+        Callback::from(move |_| {
+            is_api_preview_open.set(false);
+        })
+    };
+
     let on_page_change = {
         let current_page = current_page.clone();
         Callback::from(move |page: usize| {
@@ -471,6 +489,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
                                 collection_name={col.name.clone()}
                                 on_search={on_search}
                                 on_create={on_create}
+                                on_api_preview={Some(on_api_preview)}
                                 on_settings={on_edit_click}
                                 on_refresh={on_refresh}
                             />
@@ -596,6 +615,18 @@ pub fn data_page(props: &DataPageProps) -> Html {
                                             on_close={on_edit_drawer_close}
                                             on_success={on_edit_drawer_success}
                                             on_deleted={on_edit_drawer_deleted}
+                                        />
+                                    }
+                                } else {
+                                    html! {}
+                                }
+                            }
+                            {
+                                if *is_api_preview_open {
+                                    html! {
+                                        <ApiPreviewDrawer
+                                            collection={col.clone()}
+                                            on_close={on_api_preview_close.clone()}
                                         />
                                     }
                                 } else {

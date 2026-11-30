@@ -1,4 +1,5 @@
 pub mod activity_logs;
+pub mod api_preview_drawer;
 pub mod collection_list;
 pub mod create_collection_drawer;
 pub mod create_record_drawer;
@@ -28,6 +29,7 @@ pub mod titlebar;
 pub mod value_viewer_modal;
 
 pub use activity_logs::ActivityLogs;
+pub use api_preview_drawer::ApiPreviewDrawer;
 pub use collection_list::CollectionList;
 pub use create_collection_drawer::CreateCollectionDrawer;
 pub use create_record_drawer::CreateRecordDrawer;
