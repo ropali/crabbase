@@ -385,17 +385,10 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                 }
                             }
                             _ => {
-                                if val.trim().is_empty()
-                                    && !f.required
-                                    && matches!(
-                                        dt.as_str(),
-                                        "datetime"
-                                            | "date"
-                                            | "autodatetime"
-                                            | "autodate"
-                                            | "geopoint"
-                                    )
-                                {
+                                // Blank optional inputs (e.g. an untouched URL
+                                // or email) are sent as null rather than "",
+                                // which the API would reject during validation.
+                                if val.trim().is_empty() && !f.required {
                                     serde_json::Value::Null
                                 } else {
                                     serde_json::Value::String(val.clone())

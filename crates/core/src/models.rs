@@ -410,6 +410,18 @@ impl Column {
             return Ok(TypedValue::Null(self.data_type.clone()));
         }
 
+        // A blank value for an optional URL/email means "not set". The admin UI
+        // and many API clients send "" for untouched optional inputs, so
+        // validating it as a URL/email would reject otherwise valid create and
+        // update requests (e.g. a record with an empty `cover_image`).
+        if !self.required && matches!(&self.data_type, DataTypes::Url | DataTypes::Email) {
+            if let Value::String(s) = val {
+                if s.trim().is_empty() {
+                    return Ok(TypedValue::Null(self.data_type.clone()));
+                }
+            }
+        }
+
         match &self.data_type {
             DataTypes::PlainText | DataTypes::RichText | DataTypes::Select => {
                 let s = match val {
@@ -1266,6 +1278,50 @@ mod tests {
             ..Default::default()
         };
         assert!(col_required.coerce_value(&serde_json::Value::Null).is_err());
+    }
+
+    #[test]
+    fn test_coerce_blank_optional_value_as_null() {
+        let optional_url = Column {
+            name: "cover_image".into(),
+            data_type: DataTypes::Url,
+            required: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            optional_url.coerce_value(&serde_json::json!("")).unwrap(),
+            TypedValue::Null(DataTypes::Url)
+        );
+        assert_eq!(
+            optional_url
+                .coerce_value(&serde_json::json!("   "))
+                .unwrap(),
+            TypedValue::Null(DataTypes::Url)
+        );
+        assert!(
+            optional_url
+                .coerce_value(&serde_json::json!("not-a-url"))
+                .is_err()
+        );
+
+        let required_url = Column {
+            required: true,
+            ..optional_url.clone()
+        };
+        assert!(required_url.coerce_value(&serde_json::json!("")).is_err());
+
+        // Plain text keeps blank strings as values rather than turning them
+        // into NULL, since an empty string is a valid text value.
+        let optional_text = Column {
+            name: "note".into(),
+            data_type: DataTypes::PlainText,
+            required: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            optional_text.coerce_value(&serde_json::json!("")).unwrap(),
+            TypedValue::Text("".into())
+        );
     }
 
     #[test]
