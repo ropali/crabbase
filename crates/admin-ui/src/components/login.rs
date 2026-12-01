@@ -407,7 +407,7 @@ pub fn login(props: &LoginProps) -> Html {
             </main>
             <footer class="bg-surface-container-lowest border-t border-outline-variant py-4 px-gutter flex flex-col md:flex-row justify-between items-center gap-4 fixed bottom-0 w-full left-0 z-20">
                 <div class="flex items-center gap-2">
-                    <span class="font-label-xs text-label-xs text-on-surface-variant">{"© 2024 Crabbase Admin • v0.39.0-dev"}</span>
+                    <span class="font-label-xs text-label-xs text-on-surface-variant">{"© 2024 Crabbase Admin • "}<span class="font-code-md text-code-md">{"v0.39.0-dev"}</span></span>
                 </div>
                 <nav class="flex items-center gap-6">
                     <a class="font-label-xs text-label-xs text-on-surface-variant hover:text-primary underline transition-colors" href="#">{"Documentation"}</a>

@@ -78,10 +78,15 @@
     --outline-variant: #e2bfb8;
 
     /* Typography */
-    --font-family-body: "Manrope", sans-serif;
-    --font-family-headline: "Fraunces", serif;
-    --font-family-brand: "Space Grotesk", sans-serif;
-    --font-family-code: "IBM Plex Mono", monospace;
+    --font-family-body: "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-family-headline: var(--font-family-body);
+    --font-family-brand: var(--font-family-body);
+    --font-family-code: "DM Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+    /* Display settings (headlines only — never body, labels or table text) */
+    --display-weight: 500;
+    --display-tracking: -0.028em;
+    --display-stretch: 96%;
 
     /* Font Sizes */
     --text-body-md: 14px;
@@ -150,6 +155,7 @@ body {
     background-color: var(--background);
     color: var(--on-surface);
     font-family: var(--font-family-body);
+    font-synthesis: none; /* never fake a weight the font does not have */
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
 }
@@ -185,43 +191,45 @@ body {
 .text-headline-lg {
     font-size: var(--text-headline-lg);
     line-height: var(--line-height-headline-lg);
-    font-weight: 700;
+    font-weight: var(--display-weight);
     font-family: var(--font-family-headline);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+    font-stretch: var(--display-stretch);
 }
 
 .text-headline-md {
     font-size: var(--text-headline-md);
     line-height: var(--line-height-headline-md);
-    font-weight: 600;
+    font-weight: var(--display-weight);
     font-family: var(--font-family-headline);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
 }
 
 /* Brand Wordmark */
 .text-brand-md {
     font-size: var(--text-headline-md);
     line-height: var(--line-height-headline-md);
-    font-weight: 700;
+    font-weight: 600;
     font-family: var(--font-family-brand);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.08em;
 }
 
 .text-brand-lg {
     font-size: var(--text-headline-lg);
     line-height: var(--line-height-headline-lg);
-    font-weight: 700;
+    font-weight: 600;
     font-family: var(--font-family-brand);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.08em;
 }
 
 /* Code Text */
 .text-code-md {
     font-size: var(--text-code-md);
     line-height: var(--line-height-code-md);
-    font-weight: 500;
+    font-weight: 400;
     font-family: var(--font-family-code);
-    letter-spacing: -0.01em;
+    letter-spacing: 0;
+    font-variant-numeric: tabular-nums;
 }
 
 /* ============================================

@@ -243,7 +243,7 @@ pub fn reset_password() -> Html {
                                 <img src="/logo.png" alt="Crabbase Logo" class="w-16 h-16 object-contain drop-shadow-sm select-none" />
                             </div>
                             <div>
-                                <h1 class="font-headline-lg text-headline-lg text-primary tracking-tight mb-1">{"Reset Password"}</h1>
+                                <h1 class="font-headline-lg text-headline-lg text-primary mb-1">{"Reset Password"}</h1>
                                 <p class="font-body-sm text-body-sm text-on-surface-variant max-w-[300px] mx-auto">
                                     {"Enter your email, the 6-digit OTP from your inbox, and your new password."}
                                 </p>
@@ -406,7 +406,7 @@ pub fn reset_password() -> Html {
 
             <footer class="bg-surface-container-lowest border-t border-outline-variant py-4 px-gutter flex flex-col md:flex-row justify-between items-center gap-4 fixed bottom-0 w-full left-0 z-20">
                 <div class="flex items-center gap-2">
-                    <span class="font-label-xs text-label-xs text-on-surface-variant">{"© 2024 Crabbase Admin • v0.39.0-dev"}</span>
+                    <span class="font-label-xs text-label-xs text-on-surface-variant">{"© 2024 Crabbase Admin • "}<span class="font-code-md text-code-md">{"v0.39.0-dev"}</span></span>
                 </div>
                 <nav class="flex items-center gap-6">
                     <a class="font-label-xs text-label-xs text-on-surface-variant hover:text-primary underline transition-colors" href="#">{"Documentation"}</a>

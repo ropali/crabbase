@@ -24,11 +24,11 @@
             crossorigin="anonymous"
         ></script>
 
-        <!-- Premium Google Fonts -->
+        <!-- Type system: Instrument Sans (UI + display) and DM Mono (code) -->
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link
-            href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,100..900&family=Manrope:wght@200..800&family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+            href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wdth,wght@75..100,400..700&family=DM+Mono:wght@400;500&display=swap"
             rel="stylesheet"
         />
         <link
@@ -43,23 +43,44 @@
             body {
                 font-family: var(
                     --font-family-body,
-                    "Manrope",
+                    "Instrument Sans",
+                    system-ui,
                     -apple-system,
-                    BlinkMacSystemFont,
+                    "Segoe UI",
                     sans-serif
                 );
-                font-optical-sizing: auto;
             }
             h1,
             h2,
-            h3,
+            h3 {
+                font-family: var(
+                    --font-family-headline,
+                    "Instrument Sans",
+                    system-ui,
+                    sans-serif
+                );
+                font-stretch: 96%;
+            }
             h4,
             .font-heading {
-                font-family: var(--font-family-headline, "Fraunces", serif);
+                font-family: var(
+                    --font-family-headline,
+                    "Instrument Sans",
+                    system-ui,
+                    sans-serif
+                );
             }
             code,
             pre {
-                font-family: var(--font-family-code, "IBM Plex Mono", monospace);
+                font-family: var(
+                    --font-family-code,
+                    "DM Mono",
+                    ui-monospace,
+                    "SFMono-Regular",
+                    Menlo,
+                    Consolas,
+                    monospace
+                );
             }
         </style>
     </head>
