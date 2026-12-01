@@ -15,6 +15,7 @@ pub mod login;
 pub mod markdown_editor;
 pub mod notification;
 pub mod page_header;
+pub mod relation_labels;
 pub mod relation_picker_modal;
 pub mod reset_password;
 pub mod rich_text_field_sidebar;

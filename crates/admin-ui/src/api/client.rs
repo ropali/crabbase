@@ -1,5 +1,7 @@
 use crate::models::{
-    collection::{Collection, CollectionListResponse, CreateCollectionRequest, RecordsResponse},
+    collection::{
+        Collection, CollectionListResponse, CreateCollectionRequest, Record, RecordsResponse,
+    },
     record::{CreateRecordRequest, UpdateRecordRequest},
 };
 use gloo_net::http::{Request, RequestBuilder, Response};
@@ -287,6 +289,16 @@ impl ApiClient {
             .send()
             .await?;
         Self::check_response(res).await?.json::<Collection>().await
+    }
+
+    pub async fn get_record(
+        &self,
+        collection_name: &str,
+        id: &str,
+    ) -> Result<Record, gloo_net::Error> {
+        let url = format!("/collections/{}/records/{}", collection_name, id);
+        let res = self.request("GET", &url).send().await?;
+        Self::check_response(res).await?.json::<Record>().await
     }
 
     pub async fn get_records(

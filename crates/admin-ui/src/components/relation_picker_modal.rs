@@ -230,7 +230,7 @@ fn extract_by_type_priority(
     None
 }
 
-fn extract_record_title(record: &Record, schema: Option<&Collection>) -> Option<String> {
+pub fn extract_record_title(record: &Record, schema: Option<&Collection>) -> Option<String> {
     if let Value::Object(map) = &record.data {
         if let Some(col) = schema {
             // 1. Check fields marked as presentable in the target collection schema

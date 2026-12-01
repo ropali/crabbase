@@ -4,7 +4,10 @@ use yew::prelude::*;
 
 use crate::{
     api::client::ApiClient,
-    components::data_table::{CellValue, DynamicRow},
+    components::{
+        data_table::{CellValue, DynamicRow},
+        relation_labels::{relation_lookup_pairs, use_relation_labels},
+    },
     models::{collection::Field, record::UpdateRecordRequest},
 };
 
@@ -240,6 +243,9 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
             fields.set(current);
         })
     };
+
+    let relation_labels =
+        use_relation_labels(relation_lookup_pairs(&props.collection_fields, &fields));
 
     let on_submit = {
         let col_name = props.collection_name.clone();
@@ -877,12 +883,22 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                                                                         on_remove_id.emit(item_id_clone.clone());
                                                                                                     })
                                                                                                 };
+                                                                                                let display_name = relation_labels
+                                                                                                    .get(item_id)
+                                                                                                    .cloned()
+                                                                                                    .unwrap_or_else(|| item_id.clone());
                                                                                                 html! {
                                                                                                     <div
                                                                                                         key={item_id.clone()}
-                                                                                                        class="inline-flex items-center gap-1.5 bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 rounded-lg text-xs font-mono group/chip"
+                                                                                                        title={item_id.clone()}
+                                                                                                        class="inline-flex items-center gap-1.5 bg-primary/10 text-primary border border-primary/20 px-2.5 py-1 rounded-lg text-xs group/chip"
                                                                                                     >
-                                                                                                        <span class="font-semibold">{item_id.clone()}</span>
+                                                                                                        <div class="flex flex-col min-w-0">
+                                                                                                            <span class="font-semibold truncate max-w-[220px]">{display_name.clone()}</span>
+                                                                                                            if display_name.as_str() != item_id.as_str() {
+                                                                                                                <span class="font-mono text-[9px] opacity-70 truncate max-w-[220px]">{item_id.clone()}</span>
+                                                                                                            }
+                                                                                                        </div>
                                                                                                         <button
                                                                                                             type="button"
                                                                                                             onclick={on_remove}
@@ -941,6 +957,10 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                                     on_dynamic_field_change.emit((key.clone(), "".to_string()));
                                                                 })
                                                             };
+                                                            let display_name = relation_labels
+                                                                .get(&field_val)
+                                                                .cloned()
+                                                                .unwrap_or_else(|| field_val.clone());
                                                             html! {
                                                                 <div class="group" key={f.name.clone()}>
                                                                     <div class="flex items-center justify-between mb-1">
@@ -967,11 +987,12 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                                     <div class="flex gap-2">
                                                                         <div class="relative flex-1">
                                                                             <input
-                                                                                class="w-full bg-white border border-outline-variant rounded p-3 pr-9 font-mono text-body-sm text-on-surface outline-none focus:border-primary transition-all"
-                                                                                placeholder={format!("Select {} record UUID...", rel_target)}
+                                                                                class="w-full bg-white border border-outline-variant rounded p-3 pr-9 font-body-sm text-body-sm text-on-surface outline-none focus:border-primary transition-all"
+                                                                                placeholder={format!("Select a {} record...", rel_target)}
                                                                                 type="text"
-                                                                                value={field_val.clone()}
-                                                                                oninput={on_input}
+                                                                                value={display_name.clone()}
+                                                                                readonly=true
+                                                                                title={field_val.clone()}
                                                                             />
                                                                             {if !field_val.is_empty() {
                                                                                 html! {
@@ -998,6 +1019,11 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                                             <span>{"Choose Record"}</span>
                                                                         </button>
                                                                     </div>
+                                                                    if !field_val.is_empty() {
+                                                                        <p class="mt-1 text-[10px] font-mono text-on-surface-variant/60 truncate" title={field_val.clone()}>
+                                                                            {field_val.clone()}
+                                                                        </p>
+                                                                    }
                                                                 </div>
                                                             }
                                                         }
