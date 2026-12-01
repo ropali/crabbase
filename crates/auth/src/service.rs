@@ -16,6 +16,7 @@ use lettre::{
     transport::smtp::authentication::Credentials,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::task;
 use tracing::{info, warn};
 
@@ -272,7 +273,9 @@ impl AuthService {
             .user_repo
             .get_user_by_email(collection, email)
             .await?
-            .unwrap(); //  User will always be present as already authencated
+            .ok_or(APIError::NotFound {
+                resource: "user".to_string(),
+            })?;
 
         let col = match self.user_repo.get_collection_by_name(collection).await? {
             Some(id) => id,
@@ -543,12 +546,35 @@ impl AuthService {
 
         let email_msg = Message::builder()
             .from(Mailbox::new(
-                Some(email_setting.sender_name.parse().unwrap()),
-                email_setting.sender_address.parse().unwrap(),
+                Some(
+                    email_setting
+                        .sender_name
+                        .parse()
+                        .map_err(|e| APIError::Internal {
+                            message: "failed to parse sender name".to_string(),
+                            details: Value::String(format!("Error: {e}")),
+                        })?,
+                ),
+                email_setting
+                    .sender_address
+                    .parse()
+                    .map_err(|e| APIError::Internal {
+                        message: "failed to parse email address".to_string(),
+                        details: Value::String(format!("Error: {e}")),
+                    })?,
             ))
             .to(Mailbox::new(
                 Some(receiver_name.to_owned()),
-                email.parse().unwrap(),
+                email.parse().map_err(|e| APIError::Internal {
+                    message: "failed to parse sender email".to_string(),
+                    details: serde_json::Value::String(
+                        format!(
+                            "something went wrong while parsing this email: {}. Error: {e}",
+                            email.to_string()
+                        )
+                        .to_string(),
+                    ),
+                })?,
             ))
             .subject(templates.password_reset.subject)
             .multipart(
@@ -571,23 +597,35 @@ impl AuthService {
 
         let creds = Credentials::new(email_setting.smtp_username, email_setting.smtp_password);
 
-        // Send the email
-        task::spawn_blocking(move || {
+        // Send the email on a blocking task (SMTP is synchronous) and surface
+        // transport failures to the caller.
+        task::spawn_blocking(move || -> Result<(), APIError> {
             // Open a remote connection
-            let mailer = if email_setting.smtp_port == 465 {
+            let builder = if email_setting.smtp_port == 465 {
                 // Implicit TLS
-                SmtpTransport::relay(&*email_setting.smtp_host)
-                    .unwrap()
-                    .credentials(creds)
-                    .build()
+                SmtpTransport::relay(&email_setting.smtp_host)
             } else {
                 // STARTTLS (port 587 or 25)
-                SmtpTransport::starttls_relay(&*email_setting.smtp_host)
-                    .unwrap()
-                    .port(email_setting.smtp_port)
-                    .credentials(creds)
-                    .build()
-            };
+                SmtpTransport::starttls_relay(&email_setting.smtp_host)
+            }
+            .map_err(|e| {
+                tracing::error!(
+                    target: "crabbase_auth::security",
+                    action = "auth.email_failed",
+                    error = %e,
+                    outcome = "failure",
+                    "Failed to initialize SMTP transport."
+                );
+                APIError::Internal {
+                    message: "failed to initialize SMTP transport".to_string(),
+                    details: Value::String(format!("Error: {e}")),
+                }
+            })?;
+
+            let mailer = builder
+                .port(email_setting.smtp_port)
+                .credentials(creds)
+                .build();
 
             if let Err(e) = mailer.send(&email_msg) {
                 tracing::error!(
@@ -597,8 +635,19 @@ impl AuthService {
                     outcome = "failure",
                     "Failed to send email"
                 );
+                return Err(APIError::Internal {
+                    message: "failed to send password reset email".to_string(),
+                    details: Value::String(format!("Error: {e}")),
+                });
             }
-        });
+
+            Ok(())
+        })
+        .await
+        .map_err(|e| APIError::Internal {
+            message: "email task failed".to_string(),
+            details: Value::String(format!("Error: {e}")),
+        })??;
 
         Ok(())
     }
