@@ -103,3 +103,31 @@ pub fn bind_typed_value_to_builder(
         },
     }
 }
+
+/// Binds a typed value to a `sqlx::query::Query`, used when the full SQL text
+/// (including placeholders supplied by the rule compiler) is built manually.
+pub fn bind_typed_value_to_query<'q>(
+    query: sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    val: &TypedValue,
+) -> sqlx::query::Query<'q, sqlx::Postgres, sqlx::postgres::PgArguments> {
+    match val {
+        TypedValue::Text(s) => query.bind(s.clone()),
+        TypedValue::NumberInt(i) => query.bind(*i),
+        TypedValue::NumberFloat(f) => query.bind(*f),
+        TypedValue::Bool(b) => query.bind(*b),
+        TypedValue::Datetime(dt) => query.bind(*dt),
+        TypedValue::Date(date) => query.bind(*date),
+        TypedValue::Uuid(u) => query.bind(*u),
+        TypedValue::Json(j) => query.bind(j.clone()),
+        TypedValue::Null(dtype) => match dtype {
+            DataTypes::Relation => query.bind(Option::<uuid::Uuid>::None),
+            DataTypes::Datetime | DataTypes::AutoDatetime(_) => {
+                query.bind(Option::<chrono::DateTime<chrono::Utc>>::None)
+            }
+            DataTypes::Date => query.bind(Option::<chrono::NaiveDate>::None),
+            DataTypes::Bool => query.bind(Option::<bool>::None),
+            DataTypes::Number => query.bind(Option::<i64>::None),
+            _ => query.bind(Option::<String>::None),
+        },
+    }
+}

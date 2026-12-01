@@ -7,7 +7,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::{
-    binder::{bind_typed_value, bind_typed_value_to_builder},
+    binder::{bind_typed_value, bind_typed_value_to_query},
     repositories::collections::CollectionRepository,
 };
 use crabbase_core::{
@@ -989,11 +989,17 @@ impl RecordsRepository {
 
         let col = col_repo.get_by_name(&collection).await?;
 
-        if !sql_context.is_admin() {
-            if let Some(_compiled) = Self::compile_rule(&col.update_rule, sql_context, 1)? {
-                // Expression rule evaluation will be added in row-level filtering phase
-            }
+        // `@request.data.*` in the update rule refers to the incoming payload.
+        let mut sql_context = sql_context.clone();
+        if sql_context.data.is_none() {
+            sql_context.data = Some(Value::Object(payload.data.clone()));
         }
+
+        // The rule's placeholders must come after every SET parameter and the
+        // id parameter. Enforcing it in the WHERE clause makes the rule apply
+        // atomically to the row being updated.
+        let rule_clause =
+            Self::compile_rule(&col.update_rule, &sql_context, payload.data.len() + 1)?;
 
         // Validate record existence and return NotFound before attempting update.
         // Raw data is required so replaced file ids/keys are still plain strings.
@@ -1032,33 +1038,46 @@ impl RecordsRepository {
         }
 
         let quoted_table = quote_ident(collection);
-        let mut query_builder =
-            sqlx::QueryBuilder::<Postgres>::new(format!("UPDATE {} SET ", quoted_table));
+        let mut sql = format!("UPDATE {} SET ", quoted_table);
+        let mut typed_values = Vec::with_capacity(payload.data.len());
 
-        let mut first = true;
-        for (col_name, val) in &payload.data {
-            if !first {
-                query_builder.push(", ");
+        for (idx, (col_name, val)) in payload.data.iter().enumerate() {
+            if idx > 0 {
+                sql.push_str(", ");
             }
-            first = false;
-
-            query_builder.push(quote_ident(col_name)).push(" = ");
-            let typed = coerce_field_value(&col.fields, col_name, val)?;
-            bind_typed_value_to_builder(&mut query_builder, &typed);
+            sql.push_str(&quote_ident(col_name));
+            sql.push_str(&format!(" = ${}", idx + 1));
+            typed_values.push(coerce_field_value(&col.fields, col_name, val)?);
         }
 
-        query_builder.push(", updated = now()");
+        sql.push_str(&format!(
+            ", updated = now() WHERE id = ${}",
+            typed_values.len() + 1
+        ));
+
+        if let Some(compiled) = &rule_clause {
+            sql.push_str(&format!(" AND ({})", compiled.sql_clause));
+        }
+
+        let mut query = sqlx::query(&sql);
+        for typed in &typed_values {
+            query = bind_typed_value_to_query(query, typed);
+        }
 
         let id_uuid = uuid::Uuid::parse_str(id).ok();
-
-        query_builder.push(" WHERE id = ");
-        if let Some(uuid) = id_uuid {
-            query_builder.push_bind(uuid);
+        query = if let Some(uuid) = id_uuid {
+            query.bind(uuid)
         } else {
-            query_builder.push_bind(id.to_string());
+            query.bind(id.to_string())
+        };
+
+        if let Some(compiled) = rule_clause {
+            for binding in compiled.bindings {
+                query = query.bind(binding);
+            }
         }
 
-        let res = query_builder.build().execute(&self.db).await?;
+        let res = query.execute(&self.db).await?;
 
         if res.rows_affected() == 0 {
             return Err(RepositoryError::NotFound(format!("record {id}")));
@@ -1076,7 +1095,7 @@ impl RecordsRepository {
         let mut updated_rec = self
             .get_record(collection, id, None, &SqlContext::admin())
             .await?;
-        Self::sanitize_record(&mut updated_rec, &col, sql_context);
+        Self::sanitize_record(&mut updated_rec, &col, &sql_context);
         Ok(updated_rec)
     }
 

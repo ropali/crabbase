@@ -17,7 +17,10 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{TestApp, create_record_api, expect, file_col, insert_superuser, login, text_col};
+use common::{
+    TestApp, create_record_api, create_record_auth, expect, file_col, insert_superuser, login,
+    text_col,
+};
 use serde_json::json;
 
 // ─── Setup helpers ────────────────────────────────────────────────────────────
@@ -69,6 +72,73 @@ async fn create_collection_with_rules(
         )
         .await;
     expect(patch_res, StatusCode::OK).await;
+}
+
+/// Create an auth collection suitable for logging in test users.
+async fn create_auth_collection(app: &TestApp, token: &str, name: &str) {
+    let res = app
+        .post_json(
+            "/api/collections",
+            json!({
+                "name": name,
+                "collection_type": "auth",
+                "columns": [
+                    { "name": "email",     "type": "email", "index": true  },
+                    { "name": "password",  "type": "text",  "index": false },
+                    { "name": "token_key", "type": "text",  "index": false }
+                ]
+            }),
+            Some(token),
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    let patch_res = app
+        .patch_json(
+            &format!("/api/collections/{name}"),
+            json!({
+                "list_rule":   "",
+                "view_rule":   "",
+                "create_rule": "",
+                "update_rule": null,
+                "delete_rule": null
+            }),
+            token,
+        )
+        .await;
+    expect(patch_res, StatusCode::OK).await;
+
+    // Collection creation currently stores the auth secret at the top level
+    // instead of under `authToken`. Normalize it here so login works.
+    sqlx::query(
+        "UPDATE _collections
+         SET options = jsonb_build_object('authToken', options)
+         WHERE name = $1 AND NOT (options ? 'authToken')",
+    )
+    .bind(name)
+    .execute(&app.db.pool)
+    .await
+    .expect("configure auth collection token");
+}
+
+/// Create a user in an auth collection and log them in.
+/// Returns `(record_id, access_token)`.
+async fn create_member(
+    app: &TestApp,
+    admin_token: &str,
+    collection: &str,
+    email: &str,
+) -> (String, String) {
+    let record = create_record_auth(
+        app,
+        collection,
+        json!({ "email": email, "password": "member_pw", "verified": true }),
+        admin_token,
+    )
+    .await;
+    let id = record["id"].as_str().expect("member id").to_string();
+    let token = login(app, collection, email, "member_pw").await;
+    (id, token)
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -432,6 +502,159 @@ async fn test_update_rule_null_blocks_unauthenticated_update() {
         StatusCode::FORBIDDEN,
         "update_rule=null must return 403 FORBIDDEN for unauthenticated PATCH /records/:id, but got {}",
         status
+    );
+}
+
+/// `update_rule = "owner = @request.auth.id"` must only allow a user to
+/// update rows they own. Previously the compiled rule was discarded, allowing
+/// any authenticated caller to update any record by id.
+#[tokio::test]
+async fn test_update_rule_expression_enforces_row_ownership() {
+    let (app, token) = setup().await;
+
+    create_auth_collection(&app, &token, "members").await;
+    let (alice_id, alice_token) = create_member(&app, &token, "members", "alice@test.com").await;
+    let (bob_id, _bob_token) = create_member(&app, &token, "members", "bob@test.com").await;
+
+    let res = app
+        .post_json(
+            "/api/collections",
+            json!({
+                "name": "owned_items",
+                "columns": [text_col("content"), text_col("owner")]
+            }),
+            Some(&token),
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    let res = app
+        .patch_json(
+            "/api/collections/owned_items",
+            json!({
+                "list_rule": "",
+                "view_rule": "",
+                "create_rule": "",
+                "update_rule": "owner = @request.auth.id",
+                "delete_rule": null
+            }),
+            &token,
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    let alice_record = create_record_auth(
+        &app,
+        "owned_items",
+        json!({ "content": "alice's item", "owner": alice_id }),
+        &token,
+    )
+    .await;
+    let bob_record = create_record_auth(
+        &app,
+        "owned_items",
+        json!({ "content": "bob's item", "owner": bob_id }),
+        &token,
+    )
+    .await;
+
+    let alice_record_id = alice_record["id"].as_str().expect("alice record id");
+    let bob_record_id = bob_record["id"].as_str().expect("bob record id");
+
+    // Alice can update her own record.
+    let res = app
+        .patch_json(
+            &format!("/api/collections/owned_items/records/{alice_record_id}"),
+            json!({ "data": { "content": "alice edited" } }),
+            &alice_token,
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    // Alice cannot update Bob's record. Returning 404 avoids leaking existence.
+    let res = app
+        .patch_json(
+            &format!("/api/collections/owned_items/records/{bob_record_id}"),
+            json!({ "data": { "content": "hacked by alice" } }),
+            &alice_token,
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "update_rule must block a user from updating another user's record"
+    );
+
+    let bob_after = expect(
+        app.get_auth(
+            &format!("/api/collections/owned_items/records/{bob_record_id}"),
+            &token,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(bob_after["data"]["content"], "bob's item");
+
+    // Admins bypass the rule.
+    let res = app
+        .patch_json(
+            &format!("/api/collections/owned_items/records/{bob_record_id}"),
+            json!({ "data": { "content": "admin edited" } }),
+            &token,
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+}
+
+/// `@request.data.*` in `update_rule` must evaluate against the incoming
+/// payload, with rule bindings offset after the SET and id parameters.
+#[tokio::test]
+async fn test_update_rule_uses_request_data_context() {
+    let (app, token) = setup().await;
+
+    create_collection_with_rules(
+        &app,
+        "moderated_items",
+        json!(""),
+        json!(""),
+        json!(""),
+        json!("@request.data.status = 'draft'"),
+        json!(null),
+        &token,
+    )
+    .await;
+
+    let created = create_record_api(
+        &app,
+        "moderated_items",
+        json!({ "content": "original", "status": "draft" }),
+    )
+    .await;
+    let id = created["id"].as_str().expect("record id");
+
+    // Updating while keeping the requested status as draft is allowed.
+    let res = app
+        .patch_json(
+            &format!("/api/collections/moderated_items/records/{id}"),
+            json!({ "data": { "content": "draft edit", "status": "draft" } }),
+            "",
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    // The same caller cannot publish the record.
+    let res = app
+        .patch_json(
+            &format!("/api/collections/moderated_items/records/{id}"),
+            json!({ "data": { "status": "published" } }),
+            "",
+        )
+        .await;
+    assert_eq!(
+        res.status(),
+        StatusCode::NOT_FOUND,
+        "update_rule must reject a payload that fails @request.data validation"
     );
 }
 
