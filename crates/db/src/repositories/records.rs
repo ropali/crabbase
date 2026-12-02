@@ -66,6 +66,35 @@ pub fn coerce_field_value(
     }
 }
 
+const RESERVED_RECORD_FIELDS: [&str; 3] = ["id", "created", "updated"];
+
+/// All record payload keys must correspond to declared collection fields.
+/// `id`, `created`, and `updated` are managed by the database and are never
+/// writable through record create/update payloads.
+fn validate_write_fields(
+    col: &Collection,
+    data: &serde_json::Map<String, Value>,
+) -> Result<(), RepositoryError> {
+    let allowed: HashSet<&str> = col.fields.iter().map(|f| f.name.as_str()).collect();
+
+    for field_name in data.keys() {
+        if RESERVED_RECORD_FIELDS.contains(&field_name.as_str()) {
+            return Err(RepositoryError::Validation {
+                message: format!("field '{}' is managed by the system", field_name),
+                field: Some(field_name.clone()),
+            });
+        }
+        if !allowed.contains(field_name.as_str()) {
+            return Err(RepositoryError::Validation {
+                message: format!("unknown field '{}'", field_name),
+                field: Some(field_name.clone()),
+            });
+        }
+    }
+
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct RecordsRepository {
     db: Pool<Postgres>,
@@ -843,9 +872,10 @@ impl RecordsRepository {
         }
 
         let col = col_repo.get_by_name(&collection).await?;
+        let is_admin = sql_context.is_admin();
 
         // Enforce create_rule
-        if !sql_context.is_admin() {
+        if !is_admin {
             if sql_context.data.is_none() {
                 sql_context.data = Some(serde_json::Value::Object(obj.clone()));
             }
@@ -854,6 +884,15 @@ impl RecordsRepository {
         }
 
         if col.collection_type.eq_ignore_ascii_case("auth") {
+            // Auth system fields are server-managed for non-admin callers:
+            // public signup must not be able to self-verify or choose its
+            // JWT token key.
+            if !is_admin {
+                obj.remove("verified");
+                obj.remove("token_key");
+                obj.remove("tokenKey");
+            }
+
             if let Some(serde_json::Value::String(plain_pw)) = obj.get("password") {
                 let hashed_pw = bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST).map_err(|e| {
                     RepositoryError::OtherError(format!("Failed to hash password: {e}"))
@@ -884,10 +923,12 @@ impl RecordsRepository {
                 );
             }
 
-            if !obj.contains_key("verified") {
+            if !is_admin || !obj.contains_key("verified") {
                 obj.insert("verified".to_string(), serde_json::Value::Bool(false));
             }
         }
+
+        validate_write_fields(&col, obj)?;
 
         // Verify all required fields defined on the collection are present in the payload
         for field in &col.fields {
@@ -988,6 +1029,25 @@ impl RecordsRepository {
         }
 
         let col = col_repo.get_by_name(&collection).await?;
+        let is_admin = sql_context.is_admin();
+
+        // Auth system fields are server-managed for non-admin callers. Strip
+        // them before compiling the rule so `@request.data` sees the effective
+        // payload and the rule's parameter offset stays correct.
+        if !is_admin && col.collection_type.eq_ignore_ascii_case("auth") {
+            payload.data.remove("verified");
+            payload.data.remove("token_key");
+            payload.data.remove("tokenKey");
+
+            if payload.data.is_empty() {
+                return Err(RepositoryError::Validation {
+                    message: "no writable fields in update payload".to_string(),
+                    field: None,
+                });
+            }
+        }
+
+        validate_write_fields(&col, &payload.data)?;
 
         // `@request.data.*` in the update rule refers to the incoming payload.
         let mut sql_context = sql_context.clone();

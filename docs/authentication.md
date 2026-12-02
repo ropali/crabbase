@@ -43,7 +43,7 @@ curl -X POST http://localhost:8989/api/collections/users/records \
   -d '{"data": {"email": "jane@example.com", "password": "secret123", "name": "Jane", "verified": true}}'
 ```
 
-The plaintext `password` you send is hashed before storage; never returned afterwards. For public signup, set the auth collection's `create_rule` to `""` and omit the `Authorization` header and `verified` flag; the account starts unverified. There is no verification flow yet, so an admin must review the account. (`verified` is not yet write-protected for non-admin callers, and `AppSettings.allowPublicUserRegistration` exists but is not enforced.)
+The plaintext `password` you send is hashed before storage; never returned afterwards. For public signup, set the auth collection's `create_rule` to `""` and omit the `Authorization` header and `verified` flag; the account starts unverified. There is no verification flow yet, so an admin must review the account. For non-admin callers, the server always stores `verified = false` and generates `token_key` itself; those fields can only be set by a superuser. (`AppSettings.allowPublicUserRegistration` exists but is not enforced.)
 
 ## Endpoints
 

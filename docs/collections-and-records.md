@@ -132,7 +132,7 @@ curl -X PATCH http://localhost:8989/api/collections/products \
 
 ## Working with records
 
-Records are addressed through the auto-generated endpoints. Payloads use a `data` envelope; `id`, `created`, and `updated` are managed by the system and returned on every record.
+Records are addressed through the auto-generated endpoints. Payloads use a `data` envelope; `id`, `created`, and `updated` are managed by the system and returned on every record. Every other key must match a declared collection field; unknown fields and system-managed fields are rejected with `400`.
 
 ```sh
 # Create
