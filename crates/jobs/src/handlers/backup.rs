@@ -151,7 +151,7 @@ async fn dump_and_record(
         .await
         .map_err(|e| JobError::Retryable(format!("hash backup: {e}")))?;
 
-    let storage_backend = if &cfg.storage_type == "cloud" {
+    let storage_backend = if &cfg.storage_type == "s3" {
         upload_backup(ctx, &backup.filename, &path).await?
     } else {
         "local".to_string()
@@ -324,8 +324,8 @@ impl JobHandler for BackupPruneHandler {
             .await
             .map_err(|e| JobError::Retryable(e.to_string()))?;
 
-        let needs_cloud = removed.iter().any(|(_, backend)| backend == "cloud");
-        let storage = if needs_cloud {
+        let needs_s3 = removed.iter().any(|(_, backend)| backend == "s3");
+        let storage = if needs_s3 {
             Some(resolve_storage(ctx).await?)
         } else {
             None
@@ -334,13 +334,13 @@ impl JobHandler for BackupPruneHandler {
         for (filename, backend) in &removed {
             let _ = tokio::fs::remove_file(cfg.dir.join(filename)).await;
 
-            if backend == "cloud" {
+            if backend == "s3" {
                 if let Some(storage) = &storage {
                     if let Err(e) = storage
                         .delete_object(&crate::repository::backup_object_key(filename))
                         .await
                     {
-                        tracing::warn!(backup = %filename, error = %e, "failed to delete cloud backup");
+                        tracing::warn!(backup = %filename, error = %e, "failed to delete S3 backup");
                     }
                 }
             }

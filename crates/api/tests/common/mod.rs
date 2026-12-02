@@ -22,7 +22,7 @@ use tower::ServiceExt;
 pub struct TestDb {
     pub pool: Pool<Postgres>,
     pub schema: String,
-    root_pool: Pool<Postgres>,
+    db_url: String,
 }
 
 impl TestDb {
@@ -65,20 +65,45 @@ impl TestDb {
         Self {
             pool,
             schema,
-            root_pool,
+            db_url,
         }
     }
 }
 
 impl Drop for TestDb {
     fn drop(&mut self) {
-        let pool = self.root_pool.clone();
-        let ident = format!("\"{}\"", self.schema);
-        tokio::spawn(async move {
-            let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {} CASCADE", ident))
-                .execute(&pool)
-                .await;
-        });
+        // `tokio::spawn` in `Drop` is unreliable: the test runtime can shut down
+        // before the cleanup task runs, leaving thousands of schemas behind and
+        // eventually making `pg_dump` exhaust `max_locks_per_transaction`.
+        // Use a dedicated runtime and wait for the drop to finish.
+        let db_url = self.db_url.clone();
+        let schema = self.schema.clone();
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+
+            runtime.block_on(async move {
+                let Ok(pool) = PgPoolOptions::new()
+                    .max_connections(1)
+                    .connect(&db_url)
+                    .await
+                else {
+                    return;
+                };
+
+                let ident = format!("\"{}\"", schema);
+                let _ = sqlx::query(&format!("DROP SCHEMA IF EXISTS {} CASCADE", ident))
+                    .execute(&pool)
+                    .await;
+
+                pool.close().await;
+            });
+        })
+        .join();
     }
 }
 

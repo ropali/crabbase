@@ -56,7 +56,12 @@ curl -X POST http://localhost:8989/api/settings/jobs \
 ```
 
 Missing keys fall back to the defaults shown above, so a partial JSON object is
-valid. `pg_dump` is required for backups; install `postgresql-client` matching
+valid. `storageType` selects where completed dumps are kept: `"local"` (the
+default) or `"s3"` (uploaded through the storage backend configured under
+Settings → Storage). Older settings with `"cloud"` are read as `"s3"` and are
+rewritten to the canonical value on save.
+
+`pg_dump` is required for backups; install `postgresql-client` matching
 the server major version. Startup preflight fails with an actionable message if
 the binary is missing or too old.
 
@@ -173,6 +178,7 @@ or the last successful backup is older than twice the backup interval.
   and the `locked_by` fencing token prevent duplicate execution.
 - `pg_dump` is I/O heavy. Move the worker to its own process/deployment before
   raising concurrency.
-- Backup downloads are local-disk only in the MVP. With multiple replicas, use a
-  shared volume or implement S3 streaming uploads before relying on downloads
-  from an arbitrary node.
+- S3 backups are downloaded and pruned through the configured storage backend,
+  so any worker or API replica can serve them. Local backups still depend on the
+  dump file being present on the node handling the request; use a shared volume
+  or S3 storage before relying on downloads across replicas.

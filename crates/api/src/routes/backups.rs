@@ -92,7 +92,7 @@ async fn download(
 
     // Cloud backups are read straight from remote storage; the local copy is
     // only a transient artifact of the upload step.
-    if backup.storage_backend == "cloud" {
+    if backup.storage_backend == "s3" {
         let storage =
             state
                 .file_service()

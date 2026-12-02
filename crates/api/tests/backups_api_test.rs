@@ -101,6 +101,40 @@ async fn cron_validation_and_run_conflict() {
 }
 
 #[tokio::test]
+async fn backup_storage_cloud_is_normalized_to_s3() {
+    let app = TestApp::new("backups_storage_alias").await;
+    let token = admin_token(&app).await;
+
+    // Saving the legacy admin-facing value canonicalizes it.
+    let res = app
+        .post_json(
+            "/api/settings/backups",
+            json!({ "storageType": "cloud", "dir": "./backups" }),
+            Some(&token),
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    let stored: (String,) = sqlx::query_as("SELECT value FROM _settings WHERE name = 'backups'")
+        .fetch_one(&app.db.pool)
+        .await
+        .unwrap();
+    let stored: serde_json::Value = serde_json::from_str(&stored.0).unwrap();
+    assert_eq!(stored["storageType"], "s3");
+
+    // A legacy value already persisted in the settings table is also read as s3.
+    sqlx::query("UPDATE _settings SET value = $1 WHERE name = 'backups'")
+        .bind(r#"{"enabled":true,"dir":"./backups","storageType":"cloud"}"#)
+        .execute(&app.db.pool)
+        .await
+        .unwrap();
+
+    let res = app.get_auth("/api/settings/backups", &token).await;
+    let body = expect(res, StatusCode::OK).await;
+    assert_eq!(body["storageType"], "s3");
+}
+
+#[tokio::test]
 async fn backup_and_job_settings_are_stored_in_settings_table() {
     let app = TestApp::new("jobs_settings").await;
     let token = admin_token(&app).await;

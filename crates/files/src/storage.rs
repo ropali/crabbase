@@ -1,7 +1,10 @@
 use async_trait::async_trait;
 use aws_config::Region;
 use aws_credential_types::Credentials;
-use aws_sdk_s3::{Client, config::Config, presigning::PresigningConfig, primitives::ByteStream};
+use aws_sdk_s3::{
+    Client, config::Config, error::ProvideErrorMetadata, error::SdkError,
+    presigning::PresigningConfig, primitives::ByteStream,
+};
 use crabbase_db::repositories::files::FileBackend;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -33,6 +36,24 @@ impl fmt::Display for StorageError {
 }
 
 impl std::error::Error for StorageError {}
+
+/// Renders an AWS SDK error using its service metadata when available.
+///
+/// `SdkError`'s normal `Display` output is just `"service error"`, which hides
+/// the useful detail (`NoSuchBucket`, `AccessDenied`, etc.). Jobs persist this
+/// string, so keep it concise but actionable.
+fn format_sdk_error<E, R>(err: &SdkError<E, R>) -> String
+where
+    E: ProvideErrorMetadata + fmt::Debug,
+    R: fmt::Debug,
+{
+    match (err.code(), err.message()) {
+        (Some(code), Some(message)) => format!("{code}: {message}"),
+        (Some(code), None) => code.to_string(),
+        (None, Some(message)) => message.to_string(),
+        (None, None) => format!("{err:?}"),
+    }
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -188,7 +209,14 @@ impl FileStorage for S3Storage {
             .content_type(content_type)
             .send()
             .await
-            .map_err(|e| StorageError::Upload(e.to_string()))?;
+            .map_err(|e| {
+                StorageError::Upload(format!(
+                    "bucket '{}', key '{}': {}",
+                    self.bucket,
+                    key,
+                    format_sdk_error(&e)
+                ))
+            })?;
 
         Ok(key.to_string())
     }
@@ -202,11 +230,14 @@ impl FileStorage for S3Storage {
             .send()
             .await
             .map_err(|e| {
-                let err_str = e.to_string();
-                if err_str.contains("NoSuchKey") || err_str.contains("NotFound") {
-                    StorageError::NotFound(key.to_string())
+                let detail = format_sdk_error(&e).to_string();
+                if detail.contains("NoSuchKey") || detail.contains("NotFound") {
+                    StorageError::NotFound(format!("bucket '{}', key '{}'", self.bucket, key))
                 } else {
-                    StorageError::Download(err_str)
+                    StorageError::Download(format!(
+                        "bucket '{}', key '{}': {detail}",
+                        self.bucket, key
+                    ))
                 }
             })?;
 
@@ -227,7 +258,14 @@ impl FileStorage for S3Storage {
             .key(key)
             .send()
             .await
-            .map_err(|e| StorageError::Delete(e.to_string()))?;
+            .map_err(|e| {
+                StorageError::Delete(format!(
+                    "bucket '{}', key '{}': {}",
+                    self.bucket,
+                    key,
+                    format_sdk_error(&e)
+                ))
+            })?;
 
         Ok(())
     }
@@ -249,7 +287,14 @@ impl FileStorage for S3Storage {
             .content_type(content_type)
             .presigned(presign_config)
             .await
-            .map_err(|e| StorageError::Presign(e.to_string()))?;
+            .map_err(|e| {
+                StorageError::Presign(format!(
+                    "bucket '{}', key '{}': {}",
+                    self.bucket,
+                    key,
+                    format_sdk_error(&e)
+                ))
+            })?;
 
         Ok(presigned.uri().to_string())
     }

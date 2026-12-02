@@ -45,6 +45,7 @@ pub fn settings_backups() -> Html {
                 }
                 if let Ok(settings) = client.get_backup_settings().await {
                     if let Some(storage) = settings.get("storageType").and_then(|v| v.as_str()) {
+                        let storage = if storage == "cloud" { "s3" } else { storage };
                         backup_storage.set(storage.to_string());
                     }
                 }
@@ -168,7 +169,7 @@ pub fn settings_backups() -> Html {
         })
     };
 
-    let is_cloud_storage = *backup_storage == "cloud";
+    let is_s3_storage = *backup_storage == "s3";
 
     let toggle_options_panel = {
         let is_backup_options_open = is_backup_options_open.clone();
@@ -245,7 +246,7 @@ pub fn settings_backups() -> Html {
                                 {if has_active { "Backup in progress..." } else { "Create a new backup" }}
                             </h3>
                             <p class="font-body-sm text-body-sm text-on-surface-variant mb-6 max-w-xs">
-                                {if is_cloud_storage {
+                                {if is_s3_storage {
                                     "A pg_dump custom-format snapshot will be generated locally and uploaded to your S3 storage."
                                 } else {
                                     "A pg_dump custom-format snapshot will be generated and stored in the local backup directory."
@@ -371,8 +372,8 @@ pub fn settings_backups() -> Html {
                                                     disabled={*is_saving_storage}
                                                     class="bg-surface border border-outline-variant px-4 py-2.5 font-body-sm text-body-sm text-on-surface focus:ring-2 focus:ring-primary focus:border-primary transition-all rounded cursor-pointer appearance-none pr-10 disabled:opacity-60"
                                                 >
-                                                    <option value="local" selected={!is_cloud_storage}>{"Local disk"}</option>
-                                                    <option value="cloud" selected={is_cloud_storage}>{"Cloud (S3)"}</option>
+                                                    <option value="local" selected={!is_s3_storage}>{"Local disk"}</option>
+                                                    <option value="s3" selected={is_s3_storage}>{"Cloud (S3)"}</option>
                                                 </select>
                                                 <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-on-surface-variant">
                                                     <span class="material-symbols-outlined text-sm">{"unfold_more"}</span>
@@ -382,7 +383,7 @@ pub fn settings_backups() -> Html {
                                     </div>
 
                                     {
-                                        if is_cloud_storage {
+                                        if is_s3_storage {
                                             html! {
                                                 <div class="flex gap-3 p-4 bg-surface-container-highest border-l-4 border-primary text-on-surface-variant font-body-sm text-body-sm rounded-r-md">
                                                     <span class="material-symbols-outlined text-primary shrink-0">{"info"}</span>
@@ -511,6 +512,11 @@ pub fn settings_backups() -> Html {
                                                                 <span class={classes!("px-2", "py-0.5", "rounded", "font-label-xs", "text-label-xs", "font-bold", status_class(&backup.status))}>
                                                                     {&backup.status}
                                                                 </span>
+                                                                if let Some(err) = &backup.error {
+                                                                    <p class="mt-1 text-[10px] text-error truncate max-w-[220px]" title={err.clone()}>
+                                                                        {err}
+                                                                    </p>
+                                                                }
                                                             </td>
                                                             <td class="px-cell_padding_h py-3 text-right space-x-2">
                                                                 <button
@@ -584,14 +590,14 @@ fn display_trigger(value: &str) -> &str {
 
 fn display_storage(value: &str) -> &'static str {
     match value {
-        "s3" | "cloud" => "Cloud",
+        "s3" => "Cloud",
         _ => "Local",
     }
 }
 
 fn storage_class(value: &str) -> &'static str {
     match value {
-        "s3" | "cloud" => "bg-blue-100 text-blue-800",
+        "s3" => "bg-blue-100 text-blue-800",
         _ => "bg-surface-container text-on-surface-variant",
     }
 }
