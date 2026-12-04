@@ -1,6 +1,6 @@
-use clap::Parser;
+use clap::{ColorChoice::Always, Parser};
 use sqlx::PgPool;
-use tracing::error;
+use tracing::{error, info};
 
 use crabbase_core::logging::{LoggingGuards, PgLogSetup, init_logging};
 
@@ -119,8 +119,8 @@ async fn main() {
                 std::process::exit(1);
             }
 
-            shutdown_logging(guards).await;
             jobs.shutdown().await;
+            shutdown_logging(guards).await;
         }
         Commands::Admin { config } => {
             let cfg = load_config(&config);
@@ -133,8 +133,8 @@ async fn main() {
                 std::process::exit(1);
             }
 
-            shutdown_logging(guards).await;
             jobs.shutdown().await;
+            shutdown_logging(guards).await;
         }
         Commands::Worker { config } => {
             let cfg = load_config(&config);
@@ -142,19 +142,55 @@ async fn main() {
             let pool = bootstrap_or_exit(&cfg).await;
             let jobs = start_runtime(&cfg, &pool).await;
 
-            if let Err(err) = tokio::signal::ctrl_c().await {
-                error!(error = %err, "failed to listen for shutdown signal");
-            }
+            shutdown_signal().await;
 
-            shutdown_logging(guards).await;
             jobs.shutdown().await;
+            shutdown_logging(guards).await;
         }
     }
 }
 
-/// Drain the audit writer BEFORE the runtime tears down, or the tail of the
-/// audit trail is lost on every deploy. Dropping the file guard flushes the
-/// file appender.
+/// Resolves on the first `SIGINT` (Ctrl+C) or, on Unix, `SIGTERM`.
+///
+/// Without a handler the OS default action kills the process mid-flight, so
+/// the tokio runtime (and the audit log writer and job workers with it) never
+/// gets a chance to shut down. Container orchestrators send `SIGTERM`, so
+/// handling only Ctrl+C is not enough in production.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            error!(error = %err, "failed to listen for ctrl-c");
+            std::future::pending::<()>().await;
+        }
+    };
+
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(err) => {
+                error!(error = %err, "failed to listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+
+    info!("shutdown signal received; draining connections");
+}
+
+/// Drain the audit writer AFTER the runtime stops, so the shutdown/cancel
+/// events emitted by the job workers are part of the tail that gets flushed.
+/// Dropping the file guard flushes the file appender.
 async fn shutdown_logging(guards: LoggingGuards) {
     if let Some(writer) = guards.writer {
         let stats = writer.shutdown().await;

@@ -7,13 +7,13 @@ use axum::{
 use crabbase_api::{get_app_routes, state::AppState};
 use rust_embed::RustEmbed;
 use sqlx::{Pool, Postgres};
-use std::net::SocketAddr;
+use std::{net::SocketAddr, time::Duration};
 use tokio::net::TcpListener;
 use tower_http::{
     cors::{Any, CorsLayer},
     trace::TraceLayer,
 };
-use tracing::{info, info_span};
+use tracing::{info, info_span, warn};
 
 use crate::config::Config;
 
@@ -91,6 +91,31 @@ fn logs_pool(config: &Config) -> Option<Pool<Postgres>> {
         .ok()
 }
 
+/// How long to let in-flight requests drain before dropping them.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Serve until a shutdown signal, then wait up to [`DRAIN_TIMEOUT`] for
+/// in-flight requests. On timeout the listener and connections are dropped so
+/// the caller can still flush logs and release job leases.
+async fn serve_with_shutdown(listener: TcpListener, app: Router) -> std::io::Result<()> {
+    let server = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(crate::shutdown_signal());
+
+    match tokio::time::timeout(DRAIN_TIMEOUT, server).await {
+        Ok(result) => result,
+        Err(_) => {
+            warn!(
+                seconds = DRAIN_TIMEOUT.as_secs(),
+                "graceful shutdown timed out; dropping remaining connections"
+            );
+            Ok(())
+        }
+    }
+}
+
 pub async fn run_server(
     config: &Config,
     db_pool: Pool<Postgres>,
@@ -117,11 +142,7 @@ pub async fn run_server(
     }));
 
     let listener = TcpListener::bind(&config.server_bind_addr).await?;
-    axum::serve(
-        listener,
-        api.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    serve_with_shutdown(listener, api).await?;
 
     Ok(())
 }
@@ -155,11 +176,7 @@ pub async fn run_admin(
         .fallback(static_handler);
 
     let listener = TcpListener::bind(&config.admin_bind_addr).await?;
-    axum::serve(
-        listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .await?;
+    serve_with_shutdown(listener, app).await?;
 
     Ok(())
 }
