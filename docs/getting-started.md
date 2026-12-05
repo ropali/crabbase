@@ -39,6 +39,9 @@ max_connections = 10
 [server]
 host = "0.0.0.0"
 port = 8989
+# Browser origins allowed to call the API cross-origin. Empty (default) allows
+# any origin (`*`). Same-origin requests never need an entry.
+# cors_origins = ["https://app.example.com", "http://localhost:3000"]
 
 [admin]
 host = "0.0.0.0"
@@ -54,6 +57,15 @@ password = "admin123"   # or $ADMIN_PASSWORD to pull from env
 **Environment references:** the `password` fields (`[database]` and each `[[initial_users]]` entry) treat a value starting with `$` as an environment variable reference. For example, `password = "$DB_PASSWORD"` reads `DB_PASSWORD` at startup and fails with a clear error if it is unset.
 
 **Ports and bind addresses:** change `[server].host` / `[server].port` for the API and `[admin].host` / `[admin].port` for the dashboard. There are no `--host`/`--port` flags.
+
+**CORS:** `[server].cors_origins` is an optional allowlist of browser origins (`scheme://host[:port]`, no path). When it is empty the API falls back to `Access-Control-Allow-Origin: *` — convenient for development, but any website can then call the API from a visitor's browser. Set it in production:
+
+```toml
+[server]
+cors_origins = ["https://app.example.com", "http://localhost:3000"]
+```
+
+Same-origin requests, including the embedded admin dashboard, do not need an entry. If the dashboard is reverse-proxied under its own domain, add that domain here too. The allowlist permits the usual REST methods and the `Authorization`, `Content-Type`, and `Accept` headers; auth uses `Authorization: Bearer` rather than cookies, so credentialed (cookie) CORS is intentionally not enabled.
 
 **Connection pool:** `max_connections` is parsed but not yet applied to the pool.
 

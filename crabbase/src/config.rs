@@ -72,6 +72,7 @@ impl DatabaseSection {
 pub struct ServerSection {
     pub host: String,
     pub port: u16,
+    pub cors_origins: Vec<String>,
 }
 
 impl Default for ServerSection {
@@ -79,8 +80,62 @@ impl Default for ServerSection {
         Self {
             host: "0.0.0.0".to_string(),
             port: 8989,
+            cors_origins: Vec::new(),
         }
     }
+}
+
+/// Validate and normalise `[server].cors_origins`.
+///
+/// A browser sends the origin as `scheme://host[:port]` with no trailing
+/// slash, so a trailing slash is stripped rather than silently never matching.
+/// `*` is accepted as an explicit "allow any origin".
+fn parse_cors_origins(origins: &[String]) -> Result<Vec<String>, String> {
+    let mut parsed = Vec::with_capacity(origins.len());
+
+    for raw in origins {
+        let origin = raw.trim().trim_end_matches('/');
+
+        if origin.is_empty() {
+            continue;
+        }
+
+        if origin == "*" {
+            parsed.push(origin.to_string());
+            continue;
+        }
+
+        let authority = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"));
+
+        let Some(authority) = authority else {
+            return Err(format!(
+                "server.cors_origins entry `{raw}` must start with http:// or https://"
+            ));
+        };
+
+        // A browser sends `scheme://host[:port]` only. A path or embedded
+        // whitespace would never match, so reject it instead of silently
+        // leaving a dead allowlist entry.
+        if authority.is_empty()
+            || authority.contains('/')
+            || origin.chars().any(char::is_whitespace)
+        {
+            return Err(format!(
+                "server.cors_origins entry `{raw}` must be an origin only, \
+                 like https://app.example.com (no path or whitespace)"
+            ));
+        }
+
+        axum::http::HeaderValue::from_str(origin).map_err(|_| {
+            format!("server.cors_origins entry `{raw}` is not a valid HTTP header value")
+        })?;
+
+        parsed.push(origin.to_string());
+    }
+
+    Ok(parsed)
 }
 
 #[derive(Deserialize)]
@@ -222,6 +277,8 @@ pub struct Config {
     pub max_db_conn: u32,
     pub admin_bind_addr: String,
     pub initial_users: Option<Vec<InitialUser>>,
+    /// Allowed browser origins for CORS. Empty means any origin.
+    pub cors_origins: Vec<String>,
     pub logging: LoggingSection,
 }
 
@@ -256,6 +313,9 @@ impl Config {
 
         let logging = file_cfg.logging.unwrap_or_default();
 
+        let cors_origins = parse_cors_origins(&server.cors_origins)
+            .map_err(|e| format!("Invalid configuration: {e}"))?;
+
         if let Some(logging_db) = &logging.database {
             if logging_db.enabled {
                 logging_db
@@ -271,9 +331,46 @@ impl Config {
             max_db_conn: db.max_connections,
             admin_bind_addr: format!("{}:{}", admin.host, admin.port),
             initial_users: file_cfg.initial_users,
+            cors_origins,
             logging: logging,
         };
 
         Ok(cfg)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cors_origins;
+
+    #[test]
+    fn accepts_origins_and_strips_trailing_slash() {
+        let parsed = parse_cors_origins(&[
+            "https://app.example.com/".to_string(),
+            " http://localhost:3000 ".to_string(),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            parsed,
+            vec!["https://app.example.com", "http://localhost:3000"]
+        );
+    }
+
+    #[test]
+    fn accepts_wildcard_and_skips_empty_entries() {
+        let parsed = parse_cors_origins(&["*".to_string(), String::new()]).unwrap();
+        assert_eq!(parsed, vec!["*"]);
+    }
+
+    #[test]
+    fn rejects_origins_without_a_scheme() {
+        let err = parse_cors_origins(&["app.example.com".to_string()]).unwrap_err();
+        assert!(err.contains("must start with http:// or https://"));
+    }
+
+    #[test]
+    fn rejects_invalid_header_values() {
+        assert!(parse_cors_origins(&["https://exa mple.com".to_string()]).is_err());
     }
 }

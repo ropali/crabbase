@@ -1,19 +1,26 @@
 [database]
-host = "localhost"     # Connects to the local Docker Compose PostgreSQL container
-port = 5432            # Matches POSTGRES_PORT in docker-compose.yaml
-user = "postgres"      # Matches POSTGRES_USER in docker-compose.yaml
-password = "postgres"  # Matches POSTGRES_PASSWORD in docker-compose.yaml (prefix with $ to load from env, e.g. $DB_PASSWORD)
-database = "crabbase"  # Matches POSTGRES_DB in docker-compose.yaml
+host = "localhost"    # Connects to the local Docker Compose PostgreSQL container
+port = 5432           # Matches POSTGRES_PORT in docker-compose.yaml
+user = "postgres"     # Matches POSTGRES_USER in docker-compose.yaml
+password = "postgres" # Matches POSTGRES_PASSWORD in docker-compose.yaml (prefix with $ to load from env, e.g. $DB_PASSWORD)
+database = "crabbase" # Matches POSTGRES_DB in docker-compose.yaml
 schema = "crabbase"
 max_connections = 10
 
 [server]
 host = "0.0.0.0"
 port = 8989
+# Browser origins allowed to call the API cross-origin. Empty (default) allows
+# any origin (`*`). Same-origin requests, including the embedded admin
+# dashboard, never need an entry. Set an allowlist in production, e.g.:
+# cors_origins = ["https://app.example.com", "http://localhost:3000"]
 
 [admin]
 host = "0.0.0.0"
 port = 9898
+
+# Allows all - for production exact urls e.x  cors_origins = ["https://app.example.com", "http://localhost:3000"]
+cors_origins = ["*"]
 
 # Database audit logger (writes tracing events to the `_logs` table in the
 # background). Opt-in: disabled unless `enabled = true`.
@@ -30,26 +37,26 @@ port = 9898
 # schema itself is allowed too, but log migrations then run as idempotent DDL
 # without their own history table.
 [logging.database]
-enabled              = false
+enabled = false
 
 host = "localhost"
 port = 5432
 user = "postgres"
 password = "postgres"
-database = "cb_logs"   # create this database first (separate logging DB)
-schema   = "logs"      # created automatically, migrated by migrations-logs/
+database = "cb_logs"  # create this database first (separate logging DB)
+schema = "logs"       # created automatically, migrated by migrations-logs/
 
-batch_size           = 100
-flush_interval_ms    = 250
-queue_capacity       = 8192
+batch_size = 100
+flush_interval_ms = 250
+queue_capacity = 8192
 pool_max_connections = 2
-insert_timeout_ms    = 2000
+insert_timeout_ms = 2000
 # Skips the fsync-before-commit barrier (2.8x faster writes). Only loses rows
 # if the OS itself dies; set true for compliance-bound deployments.
-synchronous_commit   = false
+synchronous_commit = false
 # "warn" stores failed/denied requests only; "info" also stores every
 # successful request (full access log).
-min_level            = "warn"
+min_level = "warn"
 
 [[initial_users]]
 email = "admin@crabbase.local"

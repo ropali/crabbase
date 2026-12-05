@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::Body,
-    http::{StatusCode, Uri, header},
+    http::{HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
 };
 use crabbase_api::{get_app_routes, state::AppState};
@@ -98,6 +98,53 @@ fn logs_pool(config: &Config) -> Option<Pool<Postgres>> {
 /// How long to let in-flight requests drain before dropping them.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// Methods a browser client may use against the API.
+const CORS_METHODS: [Method; 7] = [
+    Method::GET,
+    Method::HEAD,
+    Method::POST,
+    Method::PUT,
+    Method::PATCH,
+    Method::DELETE,
+    Method::OPTIONS,
+];
+
+fn cors_layer(config: &Config) -> CorsLayer {
+    let allow_any = config.cors_origins.is_empty() || config.cors_origins.iter().any(|o| o == "*");
+
+    if allow_any {
+        if config.cors_origins.is_empty() {
+            warn!(
+                "server.cors_origins is empty: allowing every origin. Set it in crabbase.toml \
+                 before exposing this server to the internet."
+            );
+        }
+
+        return CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any);
+    }
+
+    let origins: Vec<HeaderValue> = config
+        .cors_origins
+        .iter()
+        .filter_map(|origin| match HeaderValue::from_str(origin) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                warn!(origin = %origin, "ignoring invalid server.cors_origins entry");
+                None
+            }
+        })
+        .collect();
+
+    CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods(CORS_METHODS)
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+        .max_age(Duration::from_secs(600))
+}
+
 /// Serve until a shutdown signal, then wait up to [`DRAIN_TIMEOUT`] for
 /// in-flight requests. On timeout the listener and connections are dropped so
 /// the caller can still flush logs and release job leases.
@@ -133,13 +180,7 @@ pub async fn run_server(
         logs: logs_pool(config),
     };
 
-    let cors = CorsLayer::new()
-        // TODO: Allow specific origin (recommended for production)
-        // .allow_origin("http://localhost:3000".parse::<HeaderValue>().unwrap())
-        // Allow any origin (good for development)
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+    let cors = cors_layer(config);
 
     let api = get_app_routes(app_state).layer(cors).layer(TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
         info_span!("http_request", method = %req.method(), path = %req.uri().path())
@@ -163,9 +204,11 @@ pub async fn run_admin(
         db: db_pool,
         logs: logs_pool(config),
     };
-    let api = get_app_routes(app_state).layer(TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
-        info_span!("http_request", method = %req.method(), path = %req.uri().path())
-    }));
+    let api = get_app_routes(app_state)
+        .layer(cors_layer(config))
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &axum::http::Request<_>| {
+            info_span!("http_request", method = %req.method(), path = %req.uri().path())
+        }));
 
     let app = Router::new()
         .route(
