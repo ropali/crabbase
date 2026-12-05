@@ -400,7 +400,11 @@ async fn test_update_system_collection_forbidden() {
     let (app, token) = setup().await;
 
     let res = app
-        .patch_json("/api/collections/_settings", json!({ "columns": [] }), &token)
+        .patch_json(
+            "/api/collections/_settings",
+            json!({ "columns": [] }),
+            &token,
+        )
         .await;
     let body = expect(res, StatusCode::FORBIDDEN).await;
     assert_eq!(body["code"], "FORBIDDEN");
@@ -425,7 +429,9 @@ async fn test_update_system_collection_forbidden() {
 async fn test_delete_system_collection_forbidden() {
     let (app, token) = setup().await;
 
-    let res = app.delete_auth("/api/collections/_superusers", &token).await;
+    let res = app
+        .delete_auth("/api/collections/_superusers", &token)
+        .await;
     let body = expect(res, StatusCode::FORBIDDEN).await;
     assert_eq!(body["code"], "FORBIDDEN");
 
@@ -440,7 +446,11 @@ async fn test_truncate_system_collection_forbidden() {
     let (app, token) = setup().await;
 
     let res = app
-        .post_json("/api/collections/_settings/truncate", json!({}), Some(&token))
+        .post_json(
+            "/api/collections/_settings/truncate",
+            json!({}),
+            Some(&token),
+        )
         .await;
     let body = expect(res, StatusCode::FORBIDDEN).await;
     assert_eq!(body["code"], "FORBIDDEN");
@@ -470,7 +480,11 @@ async fn test_underscore_prefixed_collection_is_protected() {
     expect(res, StatusCode::FORBIDDEN).await;
 
     let res = app
-        .patch_json("/api/collections/_shadow", json!({ "name": "shadow" }), &token)
+        .patch_json(
+            "/api/collections/_shadow",
+            json!({ "name": "shadow" }),
+            &token,
+        )
         .await;
     expect(res, StatusCode::FORBIDDEN).await;
 

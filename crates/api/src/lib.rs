@@ -2,10 +2,11 @@ pub mod middleware;
 pub mod routes;
 pub mod state;
 
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn;
 use axum::{Json, Router, response::Html, routing::get};
+use serde_json::{Value, json};
 use state::AppState;
 
 /// Upper bound for request bodies (multipart file uploads included).
@@ -29,6 +30,7 @@ pub fn get_app_routes(state: AppState) -> Router {
         .nest("/crons", routes::crons::get_routes(state.clone()))
         .nest("/jobs", routes::jobs::get_routes(state.clone()))
         .nest("/logs", routes::logs::get_routes(state.clone()))
+        .route("/health", get(health))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(from_fn(middleware::log::log_requests))
         .with_state(state);
@@ -41,6 +43,31 @@ pub fn get_app_routes(state: AppState) -> Router {
     }
 
     Router::new().nest("/api", api)
+}
+
+/// Public health probe. It must stay available in release builds (unlike the
+/// debug-only OpenAPI routes) and must not require authentication.
+///
+/// The DB round-trip makes this a readiness check: a reachable API process
+/// with a dead database reports 503 instead of 200.
+async fn health(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
+        .fetch_one(&state.db)
+        .await
+        .is_ok();
+
+    let status = if db_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+
+    let body = json!({
+        "status": if db_ok { "ok" } else { "error" },
+        "version": env!("CARGO_PKG_VERSION"),
+    });
+
+    (status, Json(body))
 }
 
 #[cfg(debug_assertions)]

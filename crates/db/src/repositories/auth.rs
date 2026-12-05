@@ -144,9 +144,7 @@ impl UserRepository {
 
         let table = quote_ident(collection);
 
-        let sql = format!(
-            "UPDATE {table} SET password = $1, token_key = $2 WHERE email = $3"
-        );
+        let sql = format!("UPDATE {table} SET password = $1, token_key = $2 WHERE email = $3");
 
         sqlx::query(&sql)
             .bind(&hashed_pw)
