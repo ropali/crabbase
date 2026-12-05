@@ -20,6 +20,14 @@ _crons ──dispatch──▶ _jobs ──claim──▶ worker (registry) ─�
 Built-in handlers: `backup.create`, `backups.prune`, `logs.cleanup`,
 `otp.cleanup`, `db.vacuum`.
 
+`otp.cleanup` runs every 15 minutes. Besides expired `_otps` rows it also
+deletes expired `_refresh_tokens`, in batches of 1,000. It only removes expired
+rows that have no children: `parent_id` is `ON DELETE CASCADE`, and rotation
+gives each new token a fresh expiry while the consumed parent keeps its old
+one. Deleting an expired ancestor would therefore cascade into refresh tokens
+that are still valid and log users out early, so expired chains drain from the
+leaf end across batches.
+
 ## Configuration
 
 Backup and job runtime settings live in the `_settings` table as JSON, not in

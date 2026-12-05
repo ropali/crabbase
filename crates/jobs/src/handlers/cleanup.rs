@@ -71,6 +71,14 @@ impl JobHandler for LogsCleanupHandler {
 
 pub struct OtpCleanupHandler;
 
+/// Rows removed per statement. Keeps the deletes short so they never hold a
+/// long lock on `_refresh_tokens` while sessions are rotating.
+const TOKEN_CLEANUP_BATCH: i64 = 1000;
+
+/// Batches per run. A large backlog drains over a few 15-minute ticks instead
+/// of one long transaction; each run still bounds its own work.
+const TOKEN_CLEANUP_MAX_BATCHES: usize = 10;
+
 #[async_trait::async_trait]
 impl JobHandler for OtpCleanupHandler {
     fn kind(&self) -> &'static str {
@@ -86,16 +94,65 @@ impl JobHandler for OtpCleanupHandler {
         .map_err(|e| JobError::Retryable(e.to_string()))?;
 
         let deleted = result.rows_affected();
+        let refresh_tokens_deleted = purge_expired_refresh_tokens(&ctx.pool)
+            .await
+            .map_err(|e| JobError::Retryable(e.to_string()))?;
+
         info!(
             target: "crabbase_jobs::cleanup",
             action = "otp.cleanup",
             deleted = %deleted,
+            refresh_tokens_deleted = %refresh_tokens_deleted,
             outcome = "success",
-            "expired OTPs deleted"
+            "expired OTPs and refresh tokens deleted"
         );
 
-        Ok(json!({ "deleted": deleted }))
+        Ok(json!({
+            "deleted": deleted,
+            "refreshTokensDeleted": refresh_tokens_deleted,
+        }))
     }
+}
+
+/// Delete expired refresh tokens, leaves first.
+///
+/// `_refresh_tokens.parent_id` is `ON DELETE CASCADE`, and rotation gives the
+/// new token a fresh `expires_at` while the consumed parent keeps its old one.
+/// Deleting an expired parent therefore cascades into tokens that are still
+/// valid, logging users out early. Only delete expired rows without children;
+/// an ancestor becomes a leaf on a later batch (or a later run) once its
+/// children are gone.
+async fn purge_expired_refresh_tokens(pool: &sqlx::PgPool) -> Result<u64, sqlx::Error> {
+    let mut total = 0;
+
+    for _ in 0..TOKEN_CLEANUP_MAX_BATCHES {
+        let result = sqlx::query(
+            r#"
+            DELETE FROM _refresh_tokens
+            WHERE id IN (
+                SELECT t.id
+                FROM _refresh_tokens t
+                WHERE t.expires_at < now()
+                  AND NOT EXISTS (
+                      SELECT 1 FROM _refresh_tokens c WHERE c.parent_id = t.id
+                  )
+                LIMIT $1
+            )
+            "#,
+        )
+        .bind(TOKEN_CLEANUP_BATCH)
+        .execute(pool)
+        .await?;
+
+        let deleted = result.rows_affected();
+        total += deleted;
+
+        if deleted < TOKEN_CLEANUP_BATCH as u64 {
+            break;
+        }
+    }
+
+    Ok(total)
 }
 
 pub struct DbVacuumHandler;
