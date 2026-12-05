@@ -142,9 +142,10 @@ impl UserRepository {
         // Also update the user's token key for secuirty
         let new_token_key = random_str(None);
 
+        let table = quote_ident(collection);
+
         let sql = format!(
-            "UPDATE {} SET password = $1, token_key = $2 WHERE email = $3",
-            collection
+            "UPDATE {table} SET password = $1, token_key = $2 WHERE email = $3"
         );
 
         sqlx::query(&sql)
@@ -493,5 +494,54 @@ mod tests {
             .update_password("users", "ghost@example.com", "new_pw")
             .await;
         assert!(result.is_ok());
+    }
+
+    /// The collection name must be quoted, otherwise Postgres folds a
+    /// mixed-case name to lower case and the UPDATE hits the wrong table.
+    #[tokio::test]
+    async fn test_update_password_quotes_collection_name() {
+        let pool = setup_pool("db_auth_update_password_quoted").await;
+        let repo = UserRepository::new(pool.clone());
+
+        sqlx::query(
+            r#"CREATE TABLE "Users" (
+                id            TEXT PRIMARY KEY NOT NULL,
+                email         TEXT UNIQUE NOT NULL,
+                password      TEXT NOT NULL,
+                token_key     TEXT NOT NULL,
+                email_visible BOOLEAN NOT NULL DEFAULT FALSE,
+                verified      BOOLEAN NOT NULL DEFAULT FALSE,
+                created       TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated       TIMESTAMPTZ NOT NULL DEFAULT now()
+            );"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            r#"INSERT INTO "Users" (id, email, password, token_key, verified)
+               VALUES ($1, $2, $3, $4, $5)"#,
+        )
+        .bind("user_quoted")
+        .bind("quoted@example.com")
+        .bind("old_hash")
+        .bind("old_token")
+        .bind(true)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        repo.update_password("Users", "quoted@example.com", "new_quoted_password")
+            .await
+            .unwrap();
+
+        let updated = repo
+            .get_user_by_email("Users", "quoted@example.com")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(bcrypt::verify("new_quoted_password", &updated.password).unwrap());
+        assert_ne!(updated.token_key, "old_token");
     }
 }

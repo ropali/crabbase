@@ -34,7 +34,7 @@ async fn logs_pool(app: &TestApp) -> (String, Pool<Postgres>) {
         .await
         .expect("create log schema");
 
-    let pool = crabbase_db::connection::pool(&test_db_url(), &schema).expect("log pool");
+    let pool = crabbase_db::connection::pool(&test_db_url(), &schema, 1).expect("log pool");
 
     sqlx::raw_sql(include_str!(
         "../../../migrations-logs/00001_logs_table.up.sql"

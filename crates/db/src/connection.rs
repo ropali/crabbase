@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use sqlx::{
-    PgPool, Pool, Postgres,
+    Pool, Postgres,
     postgres::{PgConnectOptions, PgPoolOptions},
 };
 
