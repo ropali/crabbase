@@ -112,4 +112,4 @@ jobs:
           wasm="$(grep -oE 'crabbase_admin_ui-[a-f0-9]+_bg\.wasm' "$tmpdir/index.html" | head -n1)"
           test -n "$wasm"
           curl -fsS "http://127.0.0.1:9898/$wasm" -o /dev/null
-          curl -fsS http://127.0.0.1:9898/api/openapi.json -o /dev/null
+          curl -fsS http://127.0.0.1:9898/api/health -o /dev/null
