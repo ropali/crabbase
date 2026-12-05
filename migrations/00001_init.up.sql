@@ -108,6 +108,10 @@ VALUES (
     'auth',
     '_superusers',
     '[{"name":"email","type":"Email","related_to": null, "index": true}]',
-    '{"authToken": {"secret": "my-secret-key"}}'
+    jsonb_build_object(
+        'authToken', jsonb_build_object(
+            'secret', replace(gen_random_uuid()::text, '-', '')
+        )
+    )
 )
 ON CONFLICT DO NOTHING;
