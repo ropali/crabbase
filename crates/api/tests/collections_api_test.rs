@@ -392,6 +392,93 @@ async fn test_truncate_collection_removes_all_records() {
     assert_eq!(empty_body["items"].as_array().unwrap().len(), 0);
 }
 
+// ─── System collections are protected ────────────────────────────────────────
+
+/// `PATCH /api/collections/_settings` must be rejected even for a superuser.
+#[tokio::test]
+async fn test_update_system_collection_forbidden() {
+    let (app, token) = setup().await;
+
+    let res = app
+        .patch_json("/api/collections/_settings", json!({ "columns": [] }), &token)
+        .await;
+    let body = expect(res, StatusCode::FORBIDDEN).await;
+    assert_eq!(body["code"], "FORBIDDEN");
+
+    // The collection row and its columns must be untouched.
+    let get_res = app.get_auth("/api/collections/_settings", &token).await;
+    let body = expect(get_res, StatusCode::OK).await;
+    let names: Vec<&str> = body["fields"]
+        .as_array()
+        .expect("fields array")
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"name") && names.contains(&"value"),
+        "system collection schema was modified: {names:?}"
+    );
+}
+
+/// `DELETE /api/collections/_superusers` must be rejected even for a superuser.
+#[tokio::test]
+async fn test_delete_system_collection_forbidden() {
+    let (app, token) = setup().await;
+
+    let res = app.delete_auth("/api/collections/_superusers", &token).await;
+    let body = expect(res, StatusCode::FORBIDDEN).await;
+    assert_eq!(body["code"], "FORBIDDEN");
+
+    // The table must still exist and still accept logins.
+    let token = login(&app, "_superusers", "admin@test.com", "admin_pw").await;
+    assert!(!token.is_empty());
+}
+
+/// `POST /api/collections/_settings/truncate` must be rejected even for a superuser.
+#[tokio::test]
+async fn test_truncate_system_collection_forbidden() {
+    let (app, token) = setup().await;
+
+    let res = app
+        .post_json("/api/collections/_settings/truncate", json!({}), Some(&token))
+        .await;
+    let body = expect(res, StatusCode::FORBIDDEN).await;
+    assert_eq!(body["code"], "FORBIDDEN");
+
+    // Seeded settings rows must still be there.
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _settings")
+        .fetch_one(&app.db.pool)
+        .await
+        .expect("count _settings rows");
+    assert!(count > 0, "system collection rows were truncated");
+}
+
+/// A collection whose name starts with `_` is reserved, even if its `system`
+/// flag is 0 (the create path stores 0 for underscore names).
+#[tokio::test]
+async fn test_underscore_prefixed_collection_is_protected() {
+    let (app, token) = setup().await;
+
+    create_collection(&app, "_shadow", vec![text_col("x")], &token).await;
+
+    let res = app.delete_auth("/api/collections/_shadow", &token).await;
+    expect(res, StatusCode::FORBIDDEN).await;
+
+    let res = app
+        .post_json("/api/collections/_shadow/truncate", json!({}), Some(&token))
+        .await;
+    expect(res, StatusCode::FORBIDDEN).await;
+
+    let res = app
+        .patch_json("/api/collections/_shadow", json!({ "name": "shadow" }), &token)
+        .await;
+    expect(res, StatusCode::FORBIDDEN).await;
+
+    // Still present under its original name.
+    let get_res = app.get_auth("/api/collections/_shadow", &token).await;
+    expect(get_res, StatusCode::OK).await;
+}
+
 // ─── One-to-many relation definition ──────────────────────────────────────────
 
 /// Create a collection defining a one-to-many relation column (`max > 1`).

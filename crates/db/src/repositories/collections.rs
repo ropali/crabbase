@@ -304,6 +304,8 @@ impl CollectionRepository {
                 "Table does not exist".to_string(),
             ))?;
 
+        ensure_not_system_collection(&current)?;
+
         let next_name = payload.name.unwrap_or_else(|| current.name.clone());
         validate_identifier(&next_name)?;
 
@@ -380,6 +382,15 @@ impl CollectionRepository {
             .fetch_optional(&mut *tx)
             .await?;
 
+        if let Some(c) = &col {
+            ensure_not_system_collection(c)?;
+        }
+        if name.starts_with('_') {
+            return Err(RepositoryError::Forbidden(
+                "cannot modify or delete system collection".to_string(),
+            ));
+        }
+
         // Execute the delete within the transaction
         let affected = sqlx::query(sql).bind(&name).execute(&mut *tx).await?;
 
@@ -407,9 +418,9 @@ impl CollectionRepository {
     pub async fn truncate(&self, name: String) -> Result<bool, RepositoryError> {
         validate_identifier(&name)?;
 
-        if !self.exists(&name).await {
-            return Err(RepositoryError::NotFound(name));
-        }
+        let collection = self.get_by_name(&name).await?;
+        ensure_not_system_collection(&collection)?;
+
         let quoted_table = quote_ident(&name);
 
         let sql = format!("DELETE FROM {};", quoted_table);
@@ -428,6 +439,15 @@ impl CollectionRepository {
             .await?;
         Ok(count.max(0) as u64)
     }
+}
+
+fn ensure_not_system_collection(collection: &Collection) -> Result<(), RepositoryError> {
+    if collection.system || collection.name.starts_with('_') {
+        return Err(RepositoryError::Forbidden(
+            "cannot modify or delete system collection".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 fn validate_identifier(identifier: &str) -> Result<(), RepositoryError> {
