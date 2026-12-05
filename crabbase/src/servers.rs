@@ -86,9 +86,13 @@ fn logs_pool(config: &Config) -> Option<Pool<Postgres>> {
     let section = config.logging.database.as_ref().filter(|db| db.enabled)?;
     let setup = section.to_setup();
 
-    crabbase_db::connection::pool(&setup.database_url, &setup.schema)
-        .map_err(|err| eprintln!("Warning: log reader pool unavailable: {err}"))
-        .ok()
+    crabbase_db::connection::pool(
+        &setup.database_url,
+        &setup.schema,
+        setup.writer.pool_max_connections,
+    )
+    .map_err(|err| eprintln!("Warning: log reader pool unavailable: {err}"))
+    .ok()
 }
 
 /// How long to let in-flight requests drain before dropping them.

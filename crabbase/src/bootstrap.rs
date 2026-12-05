@@ -18,8 +18,12 @@ static MIGRATOR: Migrator = migrate!("../migrations");
 static LOG_MIGRATOR: Migrator = migrate!("../migrations-logs");
 
 pub async fn bootstrap(config: &Config) -> Result<PgPool, AppError> {
-    let db_pool = pool(&config.database_url, &config.database.schema)
-        .map_err(|e| AppError::Database(e.to_string()))?;
+    let db_pool = pool(
+        &config.database_url,
+        &config.database.schema,
+        config.max_db_conn,
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
 
     // Verify database connection
     verify_connection(&db_pool, &config.database_url).await?;
@@ -58,8 +62,12 @@ pub async fn run_log_migrations(config: &Config) -> Result<(), AppError> {
     };
 
     let setup = section.to_setup();
-    let log_pool =
-        pool(&setup.database_url, &setup.schema).map_err(|e| AppError::Database(e.to_string()))?;
+    let log_pool = pool(
+        &setup.database_url,
+        &setup.schema,
+        setup.writer.pool_max_connections,
+    )
+    .map_err(|e| AppError::Database(e.to_string()))?;
 
     verify_log_connection(&log_pool, section).await?;
     ensure_schema(&log_pool, &setup.schema).await?;
@@ -112,7 +120,7 @@ async fn verify_log_connection(
 /// True when the log pool and the application pool resolve unqualified names
 /// in the same place (same server + database + schema).
 async fn shares_app_schema(config: &Config, log_pool: &PgPool) -> Result<bool, AppError> {
-    let app_pool = pool(&config.database_url, &config.database.schema)
+    let app_pool = pool(&config.database_url, &config.database.schema, 1)
         .map_err(|e| AppError::Database(e.to_string()))?;
 
     let app = server_identity(&app_pool).await?;

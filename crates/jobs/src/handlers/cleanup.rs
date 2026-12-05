@@ -33,7 +33,7 @@ impl JobHandler for LogsCleanupHandler {
             }));
         };
 
-        let pool = crabbase_db::connection::pool(&logs.url, &logs.schema)
+        let pool = crabbase_db::connection::pool(&logs.url, &logs.schema, 1)
             .map_err(|e| JobError::Retryable(e.to_string()))?;
 
         let table = format!(
