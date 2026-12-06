@@ -7,7 +7,7 @@ use axum::{
 use crabbase_api::{get_app_routes, state::AppState};
 use rust_embed::RustEmbed;
 use sqlx::{Pool, Postgres};
-use std::{net::SocketAddr, time::Duration};
+use std::{future::IntoFuture, net::SocketAddr, time::Duration};
 use tokio::net::TcpListener;
 use tower_http::{
     cors::{Any, CorsLayer},
@@ -149,12 +149,36 @@ fn cors_layer(config: &Config) -> CorsLayer {
 /// in-flight requests. On timeout the listener and connections are dropped so
 /// the caller can still flush logs and release job leases.
 async fn serve_with_shutdown(listener: TcpListener, app: Router) -> std::io::Result<()> {
+    // The signal handler flips this channel so axum stops accepting connections
+    // while the same task still owns the drain deadline. `timeout` must wrap
+    // only the drain phase: wrapping the server future itself would put a
+    // 30-second lifetime on the whole process, which is exactly what used to
+    // kill a healthy admin server a `DRAIN_TIMEOUT` after startup.
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+
     let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(crate::shutdown_signal());
+    .with_graceful_shutdown(async move {
+        let mut shutdown_rx = shutdown_rx;
+        // Err means the sender was dropped, which cannot happen while we are
+        // inside this future; treat it as a shutdown request either way.
+        let _ = shutdown_rx.wait_for(|shutting_down| *shutting_down).await;
+    })
+    .into_future();
 
+    tokio::pin!(server);
+
+    // Phase 1: serve normally until a signal arrives.
+    tokio::select! {
+        result = &mut server => return result,
+        _ = crate::shutdown_signal() => {
+            let _ = shutdown_tx.send(true);
+        }
+    }
+
+    // Phase 2: wait for in-flight requests, but not forever.
     match tokio::time::timeout(DRAIN_TIMEOUT, server).await {
         Ok(result) => result,
         Err(_) => {
