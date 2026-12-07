@@ -1,4 +1,5 @@
 pub mod event;
+#[allow(clippy::module_inception)]
 pub mod logging;
 pub mod pg_layer;
 pub mod redact;

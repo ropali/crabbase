@@ -115,13 +115,13 @@ impl CollectionRepository {
         for col in &collection.columns {
             if col.data_type == DataTypes::Relation
                 && let Some(ref target) = col.related_to
+                && target != &collection.name
+                && !self.exists(target).await
             {
-                if target != &collection.name && !self.exists(target).await {
-                    return Err(RepositoryError::OtherError(format!(
-                        "related collection '{}' does not exist",
-                        target
-                    )));
-                }
+                return Err(RepositoryError::OtherError(format!(
+                    "related collection '{}' does not exist",
+                    target
+                )));
             }
         }
 
@@ -313,15 +313,15 @@ impl CollectionRepository {
         validate_columns(&next_fields)?;
 
         for col in &next_fields {
-            if col.data_type == DataTypes::Relation {
-                if let Some(ref target) = col.related_to {
-                    if target != &next_name && !self.exists(target).await {
-                        return Err(RepositoryError::OtherError(format!(
-                            "related collection '{}' does not exist",
-                            target
-                        )));
-                    }
-                }
+            if col.data_type == DataTypes::Relation
+                && let Some(ref target) = col.related_to
+                && target != &next_name
+                && !self.exists(target).await
+            {
+                return Err(RepositoryError::OtherError(format!(
+                    "related collection '{}' does not exist",
+                    target
+                )));
             }
         }
 

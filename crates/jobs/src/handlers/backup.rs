@@ -62,20 +62,19 @@ impl JobHandler for BackupCreateHandler {
                         .get(id)
                         .await
                         .map_err(|e| JobError::Retryable(e.to_string()))?
+                        && existing.status == "completed"
                     {
-                        if existing.status == "completed" {
-                            tracing::info!(
-                                target: "crabbase_jobs::backup",
-                                action = "backup.created",
-                                target_collection = "backups",
-                                target_id = %existing.id,
-                                filename = %existing.filename,
-                                size_bytes = %existing.size_bytes.unwrap_or(0),
-                                outcome = "success",
-                                "backup already completed"
-                            );
-                            return Ok(completed_result(&existing));
-                        }
+                        tracing::info!(
+                            target: "crabbase_jobs::backup",
+                            action = "backup.created",
+                            target_collection = "backups",
+                            target_id = %existing.id,
+                            filename = %existing.filename,
+                            size_bytes = %existing.size_bytes.unwrap_or(0),
+                            outcome = "success",
+                            "backup already completed"
+                        );
+                        return Ok(completed_result(&existing));
                     }
                     return Err(JobError::Permanent("backup row not found".to_string()));
                 }
@@ -334,15 +333,13 @@ impl JobHandler for BackupPruneHandler {
         for (filename, backend) in &removed {
             let _ = tokio::fs::remove_file(cfg.dir.join(filename)).await;
 
-            if backend == "s3" {
-                if let Some(storage) = &storage {
-                    if let Err(e) = storage
-                        .delete_object(&crate::repository::backup_object_key(filename))
-                        .await
-                    {
-                        tracing::warn!(backup = %filename, error = %e, "failed to delete S3 backup");
-                    }
-                }
+            if backend == "s3"
+                && let Some(storage) = &storage
+                && let Err(e) = storage
+                    .delete_object(&crate::repository::backup_object_key(filename))
+                    .await
+            {
+                tracing::warn!(backup = %filename, error = %e, "failed to delete S3 backup");
             }
         }
 
@@ -402,12 +399,11 @@ pub async fn preflight(pool: &sqlx::PgPool) -> Result<(), JobError> {
 
     if let (Some(client_major), Some(server_major)) =
         (major_version(&client), major_version(&server))
+        && client_major < server_major
     {
-        if client_major < server_major {
-            return Err(JobError::Permanent(format!(
-                "pg_dump client is too old ({client}) for server {server}. Install a matching postgresql-client major."
-            )));
-        }
+        return Err(JobError::Permanent(format!(
+            "pg_dump client is too old ({client}) for server {server}. Install a matching postgresql-client major."
+        )));
     }
 
     tracing::info!(client = %client, server = %server, "backup preflight ok");

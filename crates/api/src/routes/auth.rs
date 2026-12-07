@@ -153,7 +153,7 @@ async fn reset_password(
         .auth_service()
         .reset_password(
             &collection,
-            &payload.email.as_str(),
+            payload.email.as_str(),
             payload.otp.unwrap(),
             &payload.new_pwd.unwrap(),
         )

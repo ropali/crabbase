@@ -33,6 +33,7 @@ async fn setup() -> (TestApp, String) {
 }
 
 /// Create a collection and patch its rules.
+#[allow(clippy::too_many_arguments)]
 async fn create_collection_with_rules(
     app: &TestApp,
     name: &str,
@@ -910,7 +911,7 @@ async fn test_delete_rule_null_blocks_unauthenticated_delete() {
         .request(
             axum::http::Request::builder()
                 .method(axum::http::Method::DELETE)
-                .uri(&format!("/api/collections/guarded_trash/records/{id}"))
+                .uri(format!("/api/collections/guarded_trash/records/{id}"))
                 .body(axum::body::Body::empty())
                 .unwrap(),
         )
@@ -954,7 +955,7 @@ async fn test_files_api_download_public_delete_admin_only() {
         .request(
             axum::http::Request::builder()
                 .method(axum::http::Method::DELETE)
-                .uri(&format!("/api/files/{file_key}"))
+                .uri(format!("/api/files/{file_key}"))
                 .body(axum::body::Body::empty())
                 .unwrap(),
         )
@@ -966,7 +967,7 @@ async fn test_files_api_download_public_delete_admin_only() {
         .request(
             axum::http::Request::builder()
                 .method(axum::http::Method::DELETE)
-                .uri(&format!("/api/files/{file_key}"))
+                .uri(format!("/api/files/{file_key}"))
                 .header("Authorization", format!("Bearer {token}"))
                 .body(axum::body::Body::empty())
                 .unwrap(),

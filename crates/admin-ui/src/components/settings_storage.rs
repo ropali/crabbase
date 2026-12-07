@@ -23,11 +23,11 @@ struct StorageState {
 pub fn settings_storage(props: &SettingsStorageProps) -> Html {
     let storage_type = use_state(|| "local".to_string());
     let local_path = use_state(|| "$HOME/crabbase/files/".to_string());
-    let endpoint = use_state(|| String::new());
+    let endpoint = use_state(String::new);
     let bucket = use_state(|| "crabbase_files".to_string());
     let region = use_state(|| "us-east-1".to_string());
-    let access_key = use_state(|| String::new());
-    let secret = use_state(|| String::new());
+    let access_key = use_state(String::new);
+    let secret = use_state(String::new);
     let show_secret = use_state(|| false);
     let force_path_style = use_state(|| false);
 
@@ -35,7 +35,7 @@ pub fn settings_storage(props: &SettingsStorageProps) -> Html {
     let is_saving = use_state(|| false);
     let error_msg = use_state(|| Option::<String>::None);
 
-    let initial_state = use_state(|| StorageState::default());
+    let initial_state = use_state(StorageState::default);
 
     // Fetch storage settings on mount
     {
@@ -65,16 +65,15 @@ pub fn settings_storage(props: &SettingsStorageProps) -> Html {
                         storage_type.set(st.clone());
 
                         let mut lp = "$HOME/crabbase/files/".to_string();
-                        if let Some(local) = data.get("local") {
-                            if let Some(p) = local
+                        if let Some(local) = data.get("local")
+                            && let Some(p) = local
                                 .get("local_path")
                                 .or_else(|| local.get("localPath"))
                                 .or_else(|| local.get("base_path"))
                                 .or_else(|| local.get("basePath"))
                                 .and_then(|v| v.as_str())
-                            {
-                                lp = p.to_string();
-                            }
+                        {
+                            lp = p.to_string();
                         }
                         local_path.set(lp.clone());
 

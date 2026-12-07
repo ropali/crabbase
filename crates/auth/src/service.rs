@@ -211,7 +211,7 @@ impl AuthService {
             collection_name: &col.name,
             secret: &secret,
             token_type: TokenType::Auth,
-            duration: duration,
+            duration,
             jti: None,
             family_id: None,
         };
@@ -252,12 +252,12 @@ impl AuthService {
 
         // Record initial refresh token in db
         self.auth_repo
-            .create_refresh_token(family_id, &collection, &user.id, &jti, None, expires_at)
+            .create_refresh_token(family_id, collection, &user.id, &jti, None, expires_at)
             .await?;
 
         let tokens = AuthTokens {
-            access_token: access_token,
-            refresh_token: refresh_token,
+            access_token,
+            refresh_token,
         };
 
         Ok((user.id, tokens))
@@ -347,7 +347,7 @@ impl AuthService {
                 collection_name: &col.name,
                 secret: &secret,
                 token_type: TokenType::Auth,
-                duration: duration,
+                duration,
                 jti: None,
                 family_id: None,
             };
@@ -449,10 +449,10 @@ impl AuthService {
         })?;
 
         let family_id = claims.family_id.clone().unwrap_or_default();
-        if let Some(family_id_str) = claims.family_id {
-            if let Ok(family_uuid) = uuid::Uuid::parse_str(&family_id_str) {
-                self.auth_repo.revoke_token_family(family_uuid).await?;
-            }
+        if let Some(family_id_str) = claims.family_id
+            && let Ok(family_uuid) = uuid::Uuid::parse_str(&family_id_str)
+        {
+            self.auth_repo.revoke_token_family(family_uuid).await?;
         }
 
         info!(
@@ -530,7 +530,7 @@ impl AuthService {
         let receiver_name = email.split_once("@").map(|(u, _)| u).unwrap_or(email);
 
         // Scope rng tightly so it is dropped before any await — ThreadRng is !Send
-        let otp = self.otp_repo.generate_otp(&collection, &user).await?;
+        let otp = self.otp_repo.generate_otp(collection, &user).await?;
 
         // Prepare the email template variables replacement
         let otp_str = otp.to_string();
@@ -570,7 +570,7 @@ impl AuthService {
                     details: serde_json::Value::String(
                         format!(
                             "something went wrong while parsing this email: {}. Error: {e}",
-                            email.to_string()
+                            email
                         )
                         .to_string(),
                     ),
@@ -582,12 +582,12 @@ impl AuthService {
                     .singlepart(
                         SinglePart::builder()
                             .header(ContentType::TEXT_PLAIN)
-                            .body(String::from(pwd_reset_tmpl.body_text)), // Every message should have a plain text fallback.
+                            .body(pwd_reset_tmpl.body_text), // Every message should have a plain text fallback.
                     )
                     .singlepart(
                         SinglePart::builder()
                             .header(ContentType::TEXT_HTML)
-                            .body(String::from(pwd_reset_tmpl.body_html)),
+                            .body(pwd_reset_tmpl.body_html),
                     ),
             )
             .map_err(|e| APIError::Internal {
@@ -702,7 +702,7 @@ impl AuthService {
         };
 
         self.user_repo
-            .update_password(&record.collection_ref, &email, &new_pwd)
+            .update_password(&record.collection_ref, email, new_pwd)
             .await?;
 
         self.otp_repo.delete(record.id).await?;

@@ -100,9 +100,8 @@ impl FromRequestParts<AppState> for AuthenticatedUser {
             .auth_service()
             .verify_session(&claims)
             .await
-            .map_err(|err| {
+            .inspect_err(|_err| {
                 record_denial(&mut parts.extensions, "invalid_session");
-                err
             })?;
 
         // Identity is only recorded once the token has been verified, so the
@@ -282,9 +281,8 @@ pub async fn extract_auth_context(
         .auth_service()
         .verify_session(&claims)
         .await
-        .map_err(|err| {
+        .inspect_err(|_err| {
             record_denial(req.extensions_mut(), "invalid_session");
-            err
         })?;
 
     crate::middleware::log::record_actor(req.extensions_mut(), &user.id, &collection.name);
@@ -348,7 +346,6 @@ fn collection_auth_secret(collection: &Collection) -> Result<&str, APIError> {
 
 /// Signing key for file tokens. The `-file` suffix prevents a file token from
 /// ever being accepted as a regular auth token (and vice versa).
-
 pub fn file_token_signing_key(
     collection: &Collection,
     user_token_key: &str,
@@ -465,10 +462,10 @@ pub async fn resolve_file_token(
     token: Option<&str>,
     mut sql_context: SqlContext,
 ) -> Result<SqlContext, APIError> {
-    if let Some(token) = token.filter(|t| !t.is_empty()) {
-        if is_file_token(token) {
-            sql_context.auth = Some(file_token_auth_record(state, token).await?);
-        }
+    if let Some(token) = token.filter(|t| !t.is_empty())
+        && is_file_token(token)
+    {
+        sql_context.auth = Some(file_token_auth_record(state, token).await?);
     }
     Ok(sql_context)
 }

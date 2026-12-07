@@ -252,7 +252,7 @@ async fn setup_superuser(
         }
 
         let pw = &user.password;
-        let password_hash = crabbase_auth::auth::hash_password(&pw)?;
+        let password_hash = crabbase_auth::auth::hash_password(pw)?;
         let token_key = random_str(None);
         let id = uuid::Uuid::new_v4();
 

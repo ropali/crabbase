@@ -60,10 +60,10 @@ impl Default for DatabaseSection {
 
 impl DatabaseSection {
     pub fn make_url(&self) -> String {
-        String::from(format!(
+        format!(
             "postgres://{}:{}@{}:{}/{}",
             self.user, self.password, self.host, self.port, self.database
-        ))
+        )
     }
 }
 
@@ -216,11 +216,8 @@ impl Default for LoggingDatabaseSection {
 impl LoggingDatabaseSection {
     pub fn to_setup(&self) -> PgLogSetup {
         let database_url = format!(
-            "postgres://{}:{}@{}/{}",
-            self.user,
-            self.password,
-            format!("{}:{}", self.host, self.port),
-            self.database
+            "postgres://{}:{}@{}:{}/{}",
+            self.user, self.password, self.host, self.port, self.database
         );
         PgLogSetup {
             database_url: database_url.to_string(),
@@ -316,12 +313,12 @@ impl Config {
         let cors_origins = parse_cors_origins(&server.cors_origins)
             .map_err(|e| format!("Invalid configuration: {e}"))?;
 
-        if let Some(logging_db) = &logging.database {
-            if logging_db.enabled {
-                logging_db
-                    .validate()
-                    .map_err(|e| format!("Invalid configuration: {e}"))?;
-            }
+        if let Some(logging_db) = &logging.database
+            && logging_db.enabled
+        {
+            logging_db
+                .validate()
+                .map_err(|e| format!("Invalid configuration: {e}"))?;
         }
 
         let cfg = Config {
@@ -332,7 +329,7 @@ impl Config {
             admin_bind_addr: format!("{}:{}", admin.host, admin.port),
             initial_users: file_cfg.initial_users,
             cors_origins,
-            logging: logging,
+            logging,
         };
 
         Ok(cfg)

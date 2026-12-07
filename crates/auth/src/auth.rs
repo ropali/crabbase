@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(claims.collection_id, collection_id);
         assert_eq!(claims.collection_name, collection_name);
         assert_eq!(claims.token_type, "auth");
-        assert_eq!(claims.refreshable, true);
+        assert!(claims.refreshable);
         assert_eq!(claims.sub, user_id);
 
         // Test Verification token
@@ -172,7 +172,7 @@ mod tests {
         .unwrap();
         let claims_ver = verify_token(&token_ver, &key).unwrap();
         assert_eq!(claims_ver.token_type, "verification");
-        assert_eq!(claims_ver.refreshable, false);
+        assert!(!claims_ver.refreshable);
 
         // Test File token
         let token_file = create_token(TokenParams {
@@ -188,7 +188,7 @@ mod tests {
         .unwrap();
         let claims_file = verify_token(&token_file, &key).unwrap();
         assert_eq!(claims_file.token_type, "file");
-        assert_eq!(claims_file.refreshable, false);
+        assert!(!claims_file.refreshable);
 
         // Test Refresh token
         let token_refresh = create_token(TokenParams {
@@ -204,7 +204,7 @@ mod tests {
         .unwrap();
         let claims_refresh = verify_token(&token_refresh, &key).unwrap();
         assert_eq!(claims_refresh.token_type, "refresh");
-        assert_eq!(claims_refresh.refreshable, false);
+        assert!(!claims_refresh.refreshable);
     }
 
     #[test]

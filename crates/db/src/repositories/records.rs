@@ -506,17 +506,17 @@ impl RecordsRepository {
                     if col.is_multiple() {
                         if let Some(arr) = val.as_array() {
                             for item in arr {
-                                if let Some(id_str) = item.as_str() {
-                                    if let Ok(parsed_uuid) = Uuid::parse_str(id_str) {
-                                        unique_uuids.insert(parsed_uuid);
-                                    }
+                                if let Some(id_str) = item.as_str()
+                                    && let Ok(parsed_uuid) = Uuid::parse_str(id_str)
+                                {
+                                    unique_uuids.insert(parsed_uuid);
                                 }
                             }
                         }
-                    } else if let Some(id_str) = val.as_str() {
-                        if let Ok(parsed_uuid) = Uuid::parse_str(id_str) {
-                            unique_uuids.insert(parsed_uuid);
-                        }
+                    } else if let Some(id_str) = val.as_str()
+                        && let Ok(parsed_uuid) = Uuid::parse_str(id_str)
+                    {
+                        unique_uuids.insert(parsed_uuid);
                     }
                 }
             }
@@ -536,17 +536,14 @@ impl RecordsRepository {
 
             // Compile target view_rule if not admin
             let mut bindings: Vec<String> = Vec::new();
-            if !is_admin {
-                if let Some(rule_expr) = &target_col.view_rule {
-                    if !rule_expr.trim().is_empty() {
-                        if let Ok(Some(compiled)) =
-                            Self::compile_rule(&target_col.view_rule, sql_context, 1)
-                        {
-                            sql.push_str(&format!(" AND ({})", compiled.sql_clause));
-                            bindings = compiled.bindings;
-                        }
-                    }
-                }
+            if !is_admin
+                && let Some(rule_expr) = &target_col.view_rule
+                && !rule_expr.trim().is_empty()
+                && let Ok(Some(compiled)) =
+                    Self::compile_rule(&target_col.view_rule, sql_context, 1)
+            {
+                sql.push_str(&format!(" AND ({})", compiled.sql_clause));
+                bindings = compiled.bindings;
             }
 
             let mut query = sqlx::query(&sql).bind(&uuid_list);
@@ -579,13 +576,13 @@ impl RecordsRepository {
                             let expand_obj = record.expand.get_or_insert_with(serde_json::Map::new);
                             expand_obj.insert(col.name.clone(), Value::Array(related_records));
                         }
-                    } else if let Some(fk_str) = val.as_str() {
-                        if let Some(related_record) = lookup.get(fk_str) {
-                            let expand_obj = record.expand.get_or_insert_with(serde_json::Map::new);
-                            let serialized =
-                                serde_json::to_value(related_record).unwrap_or(Value::Null);
-                            expand_obj.insert(col.name.clone(), serialized);
-                        }
+                    } else if let Some(fk_str) = val.as_str()
+                        && let Some(related_record) = lookup.get(fk_str)
+                    {
+                        let expand_obj = record.expand.get_or_insert_with(serde_json::Map::new);
+                        let serialized =
+                            serde_json::to_value(related_record).unwrap_or(Value::Null);
+                        expand_obj.insert(col.name.clone(), serialized);
                     }
                 }
             }
@@ -817,11 +814,11 @@ impl RecordsRepository {
         let mut sql = format!("SELECT * FROM {} WHERE id = $1", quote_ident(collection));
         let mut bindings: Vec<String> = Vec::new();
 
-        if !sql_context.is_admin() {
-            if let Some(compiled) = Self::compile_rule(&col.view_rule, sql_context, 1)? {
-                sql.push_str(&format!(" AND ({})", compiled.sql_clause));
-                bindings = compiled.bindings;
-            }
+        if !sql_context.is_admin()
+            && let Some(compiled) = Self::compile_rule(&col.view_rule, sql_context, 1)?
+        {
+            sql.push_str(&format!(" AND ({})", compiled.sql_clause));
+            bindings = compiled.bindings;
         }
 
         let mut query = sqlx::query(&sql);
@@ -907,7 +904,7 @@ impl RecordsRepository {
             }
 
             // IF token_key value is not present then generate one
-            let is_missing_or_null = obj.get("token_key").map_or(true, |v| v.is_null());
+            let is_missing_or_null = obj.get("token_key").is_none_or(|v| v.is_null());
 
             if is_missing_or_null {
                 obj.insert(
@@ -1028,7 +1025,7 @@ impl RecordsRepository {
             ));
         }
 
-        let col = col_repo.get_by_name(&collection).await?;
+        let col = col_repo.get_by_name(collection).await?;
         let is_admin = sql_context.is_admin();
 
         // Auth system fields are server-managed for non-admin callers. Strip
@@ -1072,28 +1069,28 @@ impl RecordsRepository {
             Vec::new()
         };
 
-        if col.collection_type.eq_ignore_ascii_case("auth") {
-            if let Some(serde_json::Value::String(plain_pw)) = payload.data.get("password") {
-                let existing_pw_row: Option<(Option<String>,)> = sqlx::query_as(&format!(
-                    "SELECT password FROM {} WHERE id = $1::uuid",
-                    quote_ident(collection)
-                ))
-                .bind(id)
-                .fetch_optional(&self.db)
-                .await
-                .map_err(RepositoryError::from)?;
+        if col.collection_type.eq_ignore_ascii_case("auth")
+            && let Some(serde_json::Value::String(plain_pw)) = payload.data.get("password")
+        {
+            let existing_pw_row: Option<(Option<String>,)> = sqlx::query_as(&format!(
+                "SELECT password FROM {} WHERE id = $1::uuid",
+                quote_ident(collection)
+            ))
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(RepositoryError::from)?;
 
-                let existing_pw_hash = existing_pw_row.and_then(|r| r.0);
+            let existing_pw_hash = existing_pw_row.and_then(|r| r.0);
 
-                if existing_pw_hash.as_deref() != Some(plain_pw.as_str()) {
-                    let hashed_pw = bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST).map_err(|e| {
-                        RepositoryError::OtherError(format!("Failed to hash password: {e}"))
-                    })?;
+            if existing_pw_hash.as_deref() != Some(plain_pw.as_str()) {
+                let hashed_pw = bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST).map_err(|e| {
+                    RepositoryError::OtherError(format!("Failed to hash password: {e}"))
+                })?;
 
-                    payload
-                        .data
-                        .insert("password".to_string(), serde_json::Value::String(hashed_pw));
-                }
+                payload
+                    .data
+                    .insert("password".to_string(), serde_json::Value::String(hashed_pw));
             }
         }
 

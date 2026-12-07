@@ -11,6 +11,9 @@ pub struct ViewCellPayload {
     pub value: String,
 }
 
+/// Renders one table cell. Named separately to keep `ColumnDef` readable.
+pub type CellRenderer = Rc<dyn Fn(&CellValue, Option<&Callback<ViewCellPayload>>) -> Html>;
+
 #[derive(Clone)]
 pub struct ColumnDef {
     pub key: String,
@@ -18,7 +21,7 @@ pub struct ColumnDef {
     pub data_type: String,
     pub icon: Option<&'static str>,
     pub sortable: bool,
-    pub render: Rc<dyn Fn(&CellValue, Option<&Callback<ViewCellPayload>>) -> Html>,
+    pub render: CellRenderer,
 }
 
 impl PartialEq for ColumnDef {
@@ -235,9 +238,9 @@ pub fn relation_render(
         let items: Vec<String> = match v {
             CellValue::Json(serde_json::Value::Array(arr)) => arr
                 .iter()
-                .filter_map(|x| match x {
-                    serde_json::Value::String(s) => Some(s.clone()),
-                    other => Some(other.to_string()),
+                .map(|x| match x {
+                    serde_json::Value::String(s) => s.clone(),
+                    other => other.to_string(),
                 })
                 .collect(),
             CellValue::Text(s) => {

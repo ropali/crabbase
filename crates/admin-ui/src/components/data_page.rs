@@ -511,7 +511,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
                             {
                                 if let Some(sort_str) = &*sort_query {
                                     let is_desc = sort_str.starts_with('-');
-                                    let field_name = sort_str.trim_start_matches(|c| c == '+' || c == '-');
+                                    let field_name = sort_str.trim_start_matches(['+', '-']);
                                     let order_label = if is_desc { "descending" } else { "ascending" };
                                     let reset_sort = {
                                         let sort_query = sort_query.clone();

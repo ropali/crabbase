@@ -29,17 +29,17 @@ pub fn markdown_editor(props: &MarkdownEditorProps) -> Html {
         let preview_ref = preview_ref.clone();
 
         use_effect_with((active_tab, (*value).clone()), move |(tab, val)| {
-            if *tab == EditorTab::Preview {
-                if let Some(preview_el) = preview_ref.cast::<Element>() {
-                    let html = if val.trim().is_empty() {
-                        String::from(
-                            "<p class=\"text-on-surface-variant italic\">Nothing to preview...</p>",
-                        )
-                    } else {
-                        rich_text_to_html(val)
-                    };
-                    preview_el.set_inner_html(&html);
-                }
+            if *tab == EditorTab::Preview
+                && let Some(preview_el) = preview_ref.cast::<Element>()
+            {
+                let html = if val.trim().is_empty() {
+                    String::from(
+                        "<p class=\"text-on-surface-variant italic\">Nothing to preview...</p>",
+                    )
+                } else {
+                    rich_text_to_html(val)
+                };
+                preview_el.set_inner_html(&html);
             }
             || ()
         });

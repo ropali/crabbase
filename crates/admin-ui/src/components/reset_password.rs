@@ -8,12 +8,12 @@ fn get_query_param(key: &str) -> Option<String> {
     // search looks like "?email=foo%40bar.com&foo=bar"
     let search = search.trim_start_matches('?');
     for pair in search.split('&') {
-        if let Some((k, v)) = pair.split_once('=') {
-            if k == key {
-                // Percent-decode the value using the browser's built-in decoder
-                let decoded = js_sys::decode_uri_component(v).ok()?;
-                return decoded.as_string();
-            }
+        if let Some((k, v)) = pair.split_once('=')
+            && k == key
+        {
+            // Percent-decode the value using the browser's built-in decoder
+            let decoded = js_sys::decode_uri_component(v).ok()?;
+            return decoded.as_string();
         }
     }
     None
@@ -32,9 +32,9 @@ pub fn reset_password() -> Html {
 
     // Pre-fill email from ?email=... query param if present
     let email = use_state(|| get_query_param("email").unwrap_or_default());
-    let otp = use_state(|| String::new());
-    let new_password = use_state(|| String::new());
-    let confirm_password = use_state(|| String::new());
+    let otp = use_state(String::new);
+    let new_password = use_state(String::new);
+    let confirm_password = use_state(String::new);
     let show_password = use_state(|| false);
     let status = use_state(|| ResetStatus::Idle);
     let error_msg = use_state(|| None::<String>);

@@ -16,3 +16,6 @@ tracing-subscriber = { workspace = true }
 tracing-appender = { workspace = true }
 rand = { workspace = true }
 regex = { workspace = true }
+
+[lints]
+workspace = true

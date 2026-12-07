@@ -1,4 +1,4 @@
-use clap::{ColorChoice::Always, Parser};
+use clap::Parser;
 use sqlx::PgPool;
 use tracing::{error, info};
 

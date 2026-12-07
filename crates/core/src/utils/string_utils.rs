@@ -1,4 +1,4 @@
-use rand::distributions::{Alphanumeric, DistString};
+use rand::distr::{Alphanumeric, SampleString};
 
 pub fn quote_ident(identifier: &str) -> String {
     format!("\"{}\"", identifier.replace('"', "\"\""))
@@ -21,7 +21,7 @@ pub fn is_valid_ident(identifier: &str) -> bool {
 pub fn random_str(length: Option<usize>) -> String {
     let len = length.unwrap_or(32);
 
-    Alphanumeric.sample_string(&mut rand::thread_rng(), len)
+    Alphanumeric.sample_string(&mut rand::rng(), len)
 }
 
 /// Helper macro utility to get the string literal representation of an enum variant.

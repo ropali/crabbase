@@ -333,10 +333,10 @@ impl FileUploadService {
         if let Some(row) = self.files_repo.get_by_key(id_or_key).await? {
             return Ok(Some(row));
         }
-        if Uuid::parse_str(id_or_key).is_ok() {
-            if let Some(row) = self.files_repo.get_by_id(id_or_key).await? {
-                return Ok(Some(row));
-            }
+        if Uuid::parse_str(id_or_key).is_ok()
+            && let Some(row) = self.files_repo.get_by_id(id_or_key).await?
+        {
+            return Ok(Some(row));
         }
         Ok(None)
     }

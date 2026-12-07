@@ -47,10 +47,10 @@ impl RequestLog {
     /// Values land inside `_logs.data` (and are redacted there), so callers
     /// must never put secrets or raw credentials in them.
     pub fn add_data(&self, data: serde_json::Value) {
-        if let serde_json::Value::Object(extra) = data {
-            if let Ok(mut slot) = self.data.lock() {
-                slot.extend(extra);
-            }
+        if let serde_json::Value::Object(extra) = data
+            && let Ok(mut slot) = self.data.lock()
+        {
+            slot.extend(extra);
         }
     }
 
@@ -190,7 +190,7 @@ fn action_for(method: &Method, route: &str) -> String {
         Some("collections") | Some("collection") => {
             if segments.iter().any(|s| *s == "records" || *s == "record") {
                 "record"
-            } else if segments.iter().any(|s| *s == "files") {
+            } else if segments.contains(&"files") {
                 "file"
             } else {
                 "collection"

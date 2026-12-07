@@ -60,3 +60,6 @@ web-sys = { version = "0.3.69", features = [
   "File",
   "FileList",
 ] }
+
+[lints]
+workspace = true

@@ -66,12 +66,11 @@ pub fn data_table(props: &DataTableProps) -> Html {
     let on_select_all = props.on_select_all.clone();
 
     let on_header_change = Callback::from(move |e: Event| {
-        if let Some(cb) = &on_select_all {
-            if let Some(target) = e.target() {
-                if let Ok(input) = target.dyn_into::<HtmlInputElement>() {
-                    cb.emit(input.checked());
-                }
-            }
+        if let Some(cb) = &on_select_all
+            && let Some(target) = e.target()
+            && let Ok(input) = target.dyn_into::<HtmlInputElement>()
+        {
+            cb.emit(input.checked());
         }
     });
 
@@ -86,7 +85,7 @@ pub fn data_table(props: &DataTableProps) -> Html {
         props.items_per_page,
         &props.on_page_change,
     ) {
-        let total_pages = (total_items + items_per_page - 1) / items_per_page;
+        let total_pages = total_items.div_ceil(items_per_page);
         let start_item = if total_items == 0 {
             0
         } else {
@@ -250,13 +249,11 @@ pub fn data_table(props: &DataTableProps) -> Html {
                             let on_select_one = props.on_select_one.clone();
                             let row_id_clone = row_id.clone();
                             let on_change = Callback::from(move |e: Event| {
-                                if let Some(cb) = &on_select_one {
-                                    if let Some(target) = e.target() {
-                                        if let Ok(input) = target.dyn_into::<HtmlInputElement>() {
+                                if let Some(cb) = &on_select_one
+                                    && let Some(target) = e.target()
+                                        && let Ok(input) = target.dyn_into::<HtmlInputElement>() {
                                             cb.emit((row_id_clone.clone(), input.checked()));
                                         }
-                                    }
-                                }
                             });
 
                             html! {

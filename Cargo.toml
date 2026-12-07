@@ -28,11 +28,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 tracing-appender = "0.2"
 clap = { version = "4.6.1", features = ["derive"] }
-axum_jwt_auth = { version = "0.7.0" }
 jsonwebtoken = { version = "9" }
 bcrypt = "0.15.1"
 sha2 = "0.11"
-rand = "0.8"
+rand = "0.9.5"
 serde_urlencoded = "0.7.1"
 dotenvy = "0.15.7"
 toml = "1.1.4"
@@ -46,10 +45,7 @@ crabbase_db = { path = "crates/db" }
 crabbase_api = { path = "crates/api" }
 crabbase_auth = { path = "crates/auth" }
 crabbase_files = { path = "crates/files" }
-crabbase_realtime = { path = "crates/realtime" }
-crabbase_hooks = { path = "crates/hooks" }
 crabbase_jobs = { path = "crates/jobs" }
-crabbase_admin = { path = "crates/admin" }
 
 [workspace.lints.rust]
 dead_code = "allow"

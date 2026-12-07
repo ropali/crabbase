@@ -137,7 +137,7 @@ fn save_hour12(value: bool) {
 /// only the fallback default.
 fn browser_prefers_12h() -> bool {
     thread_local! {
-        static PREFERS_12H: std::cell::OnceCell<bool> = std::cell::OnceCell::new();
+        static PREFERS_12H: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
     }
 
     PREFERS_12H.with(|cache| *cache.get_or_init(detect_12h))
@@ -281,7 +281,7 @@ fn format_count(value: i64) -> String {
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
 
     for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push(',');
         }
         out.push(ch);
@@ -731,11 +731,11 @@ pub fn activity_logs() -> Html {
         let per_page = per_page.clone();
         let page = page.clone();
         Callback::from(move |e: Event| {
-            if let Some(target) = e.target_dyn_into::<web_sys::HtmlSelectElement>() {
-                if let Ok(value) = target.value().parse::<i64>() {
-                    per_page.set(value);
-                    page.set(1);
-                }
+            if let Some(target) = e.target_dyn_into::<web_sys::HtmlSelectElement>()
+                && let Ok(value) = target.value().parse::<i64>()
+            {
+                per_page.set(value);
+                page.set(1);
             }
         })
     };

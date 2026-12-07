@@ -18,7 +18,7 @@ pub struct CreateRecordDrawerProps {
 
 #[function_component(CreateRecordDrawer)]
 pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
-    let fields = use_state(|| HashMap::<String, String>::new());
+    let fields = use_state(HashMap::<String, String>::new);
 
     let email = use_state(|| "".to_string());
     let password = use_state(|| "".to_string());
@@ -626,7 +626,7 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                                 on_dynamic_field_change.emit((key_clone.clone(), new_val));
                                                             })
                                                         };
-                                                        let textarea_id = format!("markdown-create-{}", &f.name);
+                                                        let textarea_id = format!("markdown-create-{}", f.name);
                                                         html! {
                                                             <div class="group" key={f.name.clone()}>
                                                                 <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">

@@ -11,21 +11,11 @@ enum ActiveTab {
 
 // ─── EmailTemplate state ─────────────────────────────────────────────────────
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Default)]
 struct TemplateState {
     subject: String,
     body_html: String,
     body_text: String,
-}
-
-impl Default for TemplateState {
-    fn default() -> Self {
-        Self {
-            subject: String::new(),
-            body_html: String::new(),
-            body_text: String::new(),
-        }
-    }
 }
 
 // ─── Props ───────────────────────────────────────────────────────────────────
@@ -44,18 +34,18 @@ pub fn settings_mail(props: &SettingsMailProps) -> Html {
     let active_tab = use_state(|| ActiveTab::Smtp);
 
     // ── SMTP state ───────────────────────────────────────────────────────────
-    let sender_name = use_state(|| String::new());
-    let sender_address = use_state(|| String::new());
-    let smtp_host = use_state(|| String::new());
+    let sender_name = use_state(String::new);
+    let sender_address = use_state(String::new);
+    let smtp_host = use_state(String::new);
     let smtp_port = use_state(|| "587".to_string());
-    let smtp_username = use_state(|| String::new());
-    let smtp_password = use_state(|| String::new());
+    let smtp_username = use_state(String::new);
+    let smtp_password = use_state(String::new);
     let show_password = use_state(|| false);
     let is_smtp_saving = use_state(|| false);
 
     // ── Template state ───────────────────────────────────────────────────────
-    let tmpl_password_reset = use_state(|| TemplateState::default());
-    let tmpl_user_registration = use_state(|| TemplateState::default());
+    let tmpl_password_reset = use_state(TemplateState::default);
+    let tmpl_user_registration = use_state(TemplateState::default);
     let expanded_card: UseStateHandle<Option<&'static str>> = use_state(|| None);
     let is_tmpl_saving = use_state(|| false);
 
@@ -104,48 +94,46 @@ pub fn settings_mail(props: &SettingsMailProps) -> Html {
                         error_msg.set(Some(format!("Failed to load SMTP settings: {}", e)));
                     }
                 }
-                match client.get_email_templates().await {
-                    Ok(data) => {
-                        if let Some(pr) = data.get("passwordReset") {
-                            tmpl_password_reset.set(TemplateState {
-                                subject: pr
-                                    .get("subject")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                body_html: pr
-                                    .get("bodyHtml")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                body_text: pr
-                                    .get("bodyText")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                            });
-                        }
-                        if let Some(ur) = data.get("userRegistration") {
-                            tmpl_user_registration.set(TemplateState {
-                                subject: ur
-                                    .get("subject")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                body_html: ur
-                                    .get("bodyHtml")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                                body_text: ur
-                                    .get("bodyText")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string(),
-                            });
-                        }
+                // Templates not yet configured – keep defaults on error.
+                if let Ok(data) = client.get_email_templates().await {
+                    if let Some(pr) = data.get("passwordReset") {
+                        tmpl_password_reset.set(TemplateState {
+                            subject: pr
+                                .get("subject")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            body_html: pr
+                                .get("bodyHtml")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            body_text: pr
+                                .get("bodyText")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        });
                     }
-                    Err(_) => {} // Templates not yet configured – keep defaults
+                    if let Some(ur) = data.get("userRegistration") {
+                        tmpl_user_registration.set(TemplateState {
+                            subject: ur
+                                .get("subject")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            body_html: ur
+                                .get("bodyHtml")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            body_text: ur
+                                .get("bodyText")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        });
+                    }
                 }
                 is_loading.set(false);
             });
@@ -431,7 +419,7 @@ pub fn settings_mail(props: &SettingsMailProps) -> Html {
                         html! { <TemplatesPanel
                             password_reset={(*tmpl_password_reset).clone()}
                             user_registration={(*tmpl_user_registration).clone()}
-                            expanded_card={(*expanded_card).clone()}
+                            expanded_card={*expanded_card}
                             is_saving={*is_tmpl_saving}
                             on_password_reset_change={{
                                 let s = tmpl_password_reset.clone();

@@ -1,6 +1,6 @@
 use crabbase_core::errors::RepositoryError;
 use crabbase_db::repositories::auth::AuthUser;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use rand::{Rng, rng};
 use sha2::Sha256;
 use sqlx::{FromRow, Pool, Postgres};
@@ -31,7 +31,7 @@ pub struct OtpRepository {
 
 impl OtpRepository {
     pub fn new(db: Pool<Postgres>) -> Self {
-        Self { db: db }
+        Self { db }
     }
 
     pub async fn generate_otp(
@@ -48,7 +48,7 @@ impl OtpRepository {
         let sql = "INSERT INTO _otps (collection_ref, sent_to, otp_hash, valid_for) VALUES($1, $2, $3, $4)";
 
         // TODO: Hardcoded a 5 min as OTP validation for now
-        sqlx::query(&sql)
+        sqlx::query(sql)
             .bind(collection)
             .bind(&user.email)
             .bind(self.hash_otp(otp, &user.token_key).as_str())
@@ -64,7 +64,7 @@ impl OtpRepository {
 
         let sql = "SELECT * FROM _otps WHERE otp_hash = $1 AND sent_to = $2;";
 
-        let record = sqlx::query_as::<_, Otp>(&sql)
+        let record = sqlx::query_as::<_, Otp>(sql)
             .bind(&otp_hash)
             .bind(&user.email)
             .fetch_optional(&self.db)
@@ -224,7 +224,7 @@ mod tests {
 
         // Insert an already-expired OTP directly
         let otp_hash = {
-            use hmac::{Hmac, Mac};
+            use hmac::{Hmac, KeyInit, Mac};
             use sha2::Sha256;
             type HmacSha256 = Hmac<Sha256>;
             let mut mac = HmacSha256::new_from_slice("expire_key".as_bytes()).unwrap();

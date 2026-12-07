@@ -149,7 +149,7 @@ impl UserRepository {
         sqlx::query(&sql)
             .bind(&hashed_pw)
             .bind(&new_token_key)
-            .bind(&email)
+            .bind(email)
             .execute(&self.db)
             .await?;
 

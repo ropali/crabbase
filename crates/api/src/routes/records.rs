@@ -163,7 +163,7 @@ async fn upload_record_file(
             // How many parts this field takes comes straight from min/max:
             // unset max keeps the legacy single-file rule, unless min already
             // describes a range above one.
-            let max_parts = col.max.unwrap_or(if col.min.map_or(false, |m| m > 1) {
+            let max_parts = col.max.unwrap_or(if col.min.is_some_and(|m| m > 1) {
                 usize::MAX
             } else {
                 1

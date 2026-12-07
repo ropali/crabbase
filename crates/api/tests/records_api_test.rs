@@ -1246,7 +1246,7 @@ async fn test_file_upload_enforces_column_constraints() {
             "avatar",
             "big.png",
             "image/png",
-            &vec![0u8; 32],
+            &[0u8; 32],
             Some(&token),
         )
         .await;

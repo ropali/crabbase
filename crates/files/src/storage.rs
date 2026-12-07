@@ -346,10 +346,10 @@ impl LocalStorage {
 
     pub fn base_path(&self) -> PathBuf {
         let s = self.base_path.to_string_lossy();
-        if s.starts_with("$HOME") {
-            if let Ok(home) = std::env::var("HOME") {
-                return PathBuf::from(s.replacen("$HOME", &home, 1));
-            }
+        if s.starts_with("$HOME")
+            && let Ok(home) = std::env::var("HOME")
+        {
+            return PathBuf::from(s.replacen("$HOME", &home, 1));
         }
         self.base_path.clone()
     }

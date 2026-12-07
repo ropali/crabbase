@@ -9,9 +9,9 @@ pub struct SettingsGeneralProps {
 
 #[function_component(SettingsGeneral)]
 pub fn settings_general(props: &SettingsGeneralProps) -> Html {
-    let app_name = use_state(|| String::new());
-    let app_url = use_state(|| String::new());
-    let contact_email = use_state(|| String::new());
+    let app_name = use_state(String::new);
+    let app_url = use_state(String::new);
+    let contact_email = use_state(String::new);
     let public_registration = use_state(|| false);
 
     let is_loading = use_state(|| true);

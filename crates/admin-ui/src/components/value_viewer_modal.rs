@@ -288,7 +288,7 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
     }
 }
 
-pub fn render_json_value_html(val: &serde_json::Value, indent_level: usize) -> Html {
+pub fn render_json_value_html(val: &serde_json::Value, _indent_level: usize) -> Html {
     match val {
         serde_json::Value::Null => html! {
             <span class="text-error italic font-mono">{"null"}</span>
@@ -314,7 +314,7 @@ pub fn render_json_value_html(val: &serde_json::Value, indent_level: usize) -> H
                                 let is_last = idx == arr.len() - 1;
                                 html! {
                                     <div class="py-0.5">
-                                        { render_json_value_html(item, indent_level + 1) }
+                                        { render_json_value_html(item, _indent_level + 1) }
                                         if !is_last { <span class="text-on-surface-variant">{","}</span> }
                                     </div>
                                 }
@@ -341,7 +341,7 @@ pub fn render_json_value_html(val: &serde_json::Value, indent_level: usize) -> H
                                     <div class="py-0.5 flex flex-wrap items-start gap-1">
                                         <span class="text-on-surface font-bold">{ format!("\"{}\"", key) }</span>
                                         <span class="text-on-surface-variant">{":"} </span>
-                                        { render_json_value_html(item, indent_level + 1) }
+                                        { render_json_value_html(item, _indent_level + 1) }
                                         if !is_last { <span class="text-on-surface-variant">{","}</span> }
                                     </div>
                                 }

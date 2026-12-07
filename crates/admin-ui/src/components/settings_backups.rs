@@ -38,16 +38,16 @@ pub fn settings_backups() -> Html {
                     }
                     Err(e) => error.set(Some(e.to_string())),
                 }
-                if let Ok(crons) = client.list_crons().await {
-                    if let Some(cron) = crons.iter().find(|c| c.name == "db.backup") {
-                        auto_backups_enabled.set(cron.enabled);
-                    }
+                if let Ok(crons) = client.list_crons().await
+                    && let Some(cron) = crons.iter().find(|c| c.name == "db.backup")
+                {
+                    auto_backups_enabled.set(cron.enabled);
                 }
-                if let Ok(settings) = client.get_backup_settings().await {
-                    if let Some(storage) = settings.get("storageType").and_then(|v| v.as_str()) {
-                        let storage = if storage == "cloud" { "s3" } else { storage };
-                        backup_storage.set(storage.to_string());
-                    }
+                if let Ok(settings) = client.get_backup_settings().await
+                    && let Some(storage) = settings.get("storageType").and_then(|v| v.as_str())
+                {
+                    let storage = if storage == "cloud" { "s3" } else { storage };
+                    backup_storage.set(storage.to_string());
                 }
                 loading.set(false);
             });

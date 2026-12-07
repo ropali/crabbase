@@ -1,5 +1,6 @@
 pub mod cell_value;
 pub mod column;
+#[allow(clippy::module_inception)]
 pub mod data_table;
 pub mod row;
 pub mod schema;

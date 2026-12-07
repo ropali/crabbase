@@ -84,7 +84,7 @@ fn field_type_label(field: &Field) -> String {
         "geopoint" => "GeoPoint".to_string(),
         "select" => "Select".to_string(),
         "password" => "Password".to_string(),
-        other if other.is_empty() => "Text".to_string(),
+        "" => "Text".to_string(),
         other => {
             let mut chars = other.chars();
             match chars.next() {
@@ -573,10 +573,10 @@ fn api_origin() -> String {
         return base.trim_end_matches('/').to_string();
     }
 
-    if let Some(window) = web_sys::window() {
-        if let Ok(origin) = window.location().origin() {
-            return origin;
-        }
+    if let Some(window) = web_sys::window()
+        && let Ok(origin) = window.location().origin()
+    {
+        return origin;
     }
 
     "http://localhost:8989".to_string()
@@ -912,10 +912,10 @@ pub fn api_preview_drawer(props: &ApiPreviewDrawerProps) -> Html {
         use_effect_with((), move |_| {
             let listener = web_sys::window().map(|window| {
                 gloo_events::EventListener::new(&window, "keydown", move |event| {
-                    if let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>() {
-                        if event.key() == "Escape" {
-                            on_close.emit(());
-                        }
+                    if let Some(event) = event.dyn_ref::<web_sys::KeyboardEvent>()
+                        && event.key() == "Escape"
+                    {
+                        on_close.emit(());
                     }
                 })
             });

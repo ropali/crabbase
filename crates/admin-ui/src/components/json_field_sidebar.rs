@@ -23,10 +23,10 @@ pub fn json_field_sidebar(props: &JsonFieldSidebarProps) -> Html {
         let value = props.value.clone();
         let on_change = props.on_change.clone();
         Callback::from(move |_| {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&value) {
-                if let Ok(pretty) = serde_json::to_string_pretty(&parsed) {
-                    on_change.emit(pretty);
-                }
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&value)
+                && let Ok(pretty) = serde_json::to_string_pretty(&parsed)
+            {
+                on_change.emit(pretty);
             }
         })
     };

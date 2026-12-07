@@ -90,10 +90,10 @@ impl tracing::field::Visit for FieldVisitor {
             "user_agent" => self.user_agent = optional(v),
             "request_id" => self.request_id = optional(v),
             "data" => {
-                if let Some(Value::Object(map)) = parse_json_field(&v) {
-                    if let Some(target) = self.data.as_object_mut() {
-                        target.extend(map);
-                    }
+                if let Some(Value::Object(map)) = parse_json_field(&v)
+                    && let Some(target) = self.data.as_object_mut()
+                {
+                    target.extend(map);
                 }
             }
             "outcome" => {

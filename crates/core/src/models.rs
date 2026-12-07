@@ -264,21 +264,21 @@ impl Column {
 
     /// Enforces `min`/`max` as item-count bounds (File and Relation columns).
     fn check_count(&self, count: usize) -> Result<(), String> {
-        if let Some(min) = self.min {
-            if count < min {
-                return Err(format!(
-                    "field '{}' must contain at least {} item(s)",
-                    self.name, min
-                ));
-            }
+        if let Some(min) = self.min
+            && count < min
+        {
+            return Err(format!(
+                "field '{}' must contain at least {} item(s)",
+                self.name, min
+            ));
         }
-        if let Some(max) = self.max {
-            if count > max {
-                return Err(format!(
-                    "field '{}' must not contain more than {} item(s)",
-                    self.name, max
-                ));
-            }
+        if let Some(max) = self.max
+            && count > max
+        {
+            return Err(format!(
+                "field '{}' must not contain more than {} item(s)",
+                self.name, max
+            ));
         }
         Ok(())
     }
@@ -414,12 +414,12 @@ impl Column {
         // and many API clients send "" for untouched optional inputs, so
         // validating it as a URL/email would reject otherwise valid create and
         // update requests (e.g. a record with an empty `cover_image`).
-        if !self.required && matches!(&self.data_type, DataTypes::Url | DataTypes::Email) {
-            if let Value::String(s) = val {
-                if s.trim().is_empty() {
-                    return Ok(TypedValue::Null(self.data_type.clone()));
-                }
-            }
+        if !self.required
+            && matches!(&self.data_type, DataTypes::Url | DataTypes::Email)
+            && let Value::String(s) = val
+            && s.trim().is_empty()
+        {
+            return Ok(TypedValue::Null(self.data_type.clone()));
         }
 
         match &self.data_type {
@@ -428,31 +428,30 @@ impl Column {
                     Value::String(s) => s.clone(),
                     other => other.to_string(),
                 };
-                if let Some(min) = self.min {
-                    if s.chars().count() < min {
-                        return Err(format!(
-                            "field '{}' must be at least {} characters",
-                            self.name, min
-                        ));
-                    }
+                if let Some(min) = self.min
+                    && s.chars().count() < min
+                {
+                    return Err(format!(
+                        "field '{}' must be at least {} characters",
+                        self.name, min
+                    ));
                 }
-                if let Some(max) = self.max {
-                    if s.chars().count() > max {
-                        return Err(format!(
-                            "field '{}' must not exceed {} characters",
-                            self.name, max
-                        ));
-                    }
+                if let Some(max) = self.max
+                    && s.chars().count() > max
+                {
+                    return Err(format!(
+                        "field '{}' must not exceed {} characters",
+                        self.name, max
+                    ));
                 }
-                if let Some(ref pat) = self.pattern {
-                    if let Ok(re) = regex::Regex::new(pat) {
-                        if !re.is_match(&s) {
-                            return Err(format!(
-                                "field '{}' does not match pattern {}",
-                                self.name, pat
-                            ));
-                        }
-                    }
+                if let Some(ref pat) = self.pattern
+                    && let Ok(re) = regex::Regex::new(pat)
+                    && !re.is_match(&s)
+                {
+                    return Err(format!(
+                        "field '{}' does not match pattern {}",
+                        self.name, pat
+                    ));
                 }
                 Ok(TypedValue::Text(s))
             }
@@ -557,15 +556,15 @@ impl Column {
                     _ => return Err(format!("field '{}' must be a numeric value", self.name)),
                 };
 
-                if let Some(min) = self.min {
-                    if num_val < min as f64 {
-                        return Err(format!("field '{}' must be at least {}", self.name, min));
-                    }
+                if let Some(min) = self.min
+                    && num_val < min as f64
+                {
+                    return Err(format!("field '{}' must be at least {}", self.name, min));
                 }
-                if let Some(max) = self.max {
-                    if num_val > max as f64 {
-                        return Err(format!("field '{}' must not exceed {}", self.name, max));
-                    }
+                if let Some(max) = self.max
+                    && num_val > max as f64
+                {
+                    return Err(format!("field '{}' must not exceed {}", self.name, max));
                 }
 
                 Ok(typed)
@@ -694,13 +693,13 @@ impl Column {
             }
         }
 
-        if let Some(max) = self.max_size {
-            if size_bytes > max {
-                return Err(format!(
-                    "file in field '{}' exceeds maximum allowed size of {} bytes",
-                    self.name, max
-                ));
-            }
+        if let Some(max) = self.max_size
+            && size_bytes > max
+        {
+            return Err(format!(
+                "file in field '{}' exceeds maximum allowed size of {} bytes",
+                self.name, max
+            ));
         }
 
         if let Some(ref allowed) = self.mime_types {

@@ -52,39 +52,35 @@ impl ApiClient {
 
     pub fn get_base_url() -> String {
         // 1. Check in-memory override
-        if let Ok(guard) = BASE_URL.lock() {
-            if let Some(ref url) = *guard {
-                if !url.trim().is_empty() {
-                    return url.clone();
-                }
-            }
+        if let Ok(guard) = BASE_URL.lock()
+            && let Some(ref url) = *guard
+            && !url.trim().is_empty()
+        {
+            return url.clone();
         }
 
         // 2. Check localStorage override ("crabbase_api_url")
-        if let Some(storage) = get_local_storage() {
-            if let Ok(Some(url)) = storage.get_item("crabbase_api_url") {
-                if !url.trim().is_empty() {
-                    return url;
-                }
-            }
+        if let Some(storage) = get_local_storage()
+            && let Ok(Some(url)) = storage.get_item("crabbase_api_url")
+            && !url.trim().is_empty()
+        {
+            return url;
         }
 
         // 3. Check window global property window.CRABBASE_API_URL
-        if let Some(window) = web_sys::window() {
-            if let Ok(val) = js_sys::Reflect::get(&window, &"CRABBASE_API_URL".into()) {
-                if let Some(url) = val.as_string() {
-                    if !url.trim().is_empty() {
-                        return url;
-                    }
-                }
-            }
+        if let Some(window) = web_sys::window()
+            && let Ok(val) = js_sys::Reflect::get(&window, &"CRABBASE_API_URL".into())
+            && let Some(url) = val.as_string()
+            && !url.trim().is_empty()
+        {
+            return url;
         }
 
         // 4. Check compile-time environment variable CRABBASE_API_URL
-        if let Some(env_url) = option_env!("CRABBASE_API_URL") {
-            if !env_url.trim().is_empty() {
-                return env_url.to_string();
-            }
+        if let Some(env_url) = option_env!("CRABBASE_API_URL")
+            && !env_url.trim().is_empty()
+        {
+            return env_url.to_string();
         }
 
         // 5. Default fallback
@@ -113,13 +109,13 @@ impl ApiClient {
             return in_mem;
         }
 
-        if let Some(storage) = get_session_storage() {
-            if let Ok(Some(t)) = storage.get_item("crabbase_token") {
-                if let Ok(mut guard) = TOKEN.lock() {
-                    *guard = Some(t.clone());
-                }
-                return Some(t);
+        if let Some(storage) = get_session_storage()
+            && let Ok(Some(t)) = storage.get_item("crabbase_token")
+        {
+            if let Ok(mut guard) = TOKEN.lock() {
+                *guard = Some(t.clone());
             }
+            return Some(t);
         }
         None
     }

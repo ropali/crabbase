@@ -104,14 +104,13 @@ fn extract_by_type_priority(
             continue;
         }
         let dt = f.data_type.to_lowercase();
-        if dt == "plaintext" || dt == "text" {
-            if let Some(val) = map.get(&f.name) {
-                if let Some(s) = val.as_str() {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        return Some(truncate_text(trimmed, 100));
-                    }
-                }
+        if (dt == "plaintext" || dt == "text")
+            && let Some(val) = map.get(&f.name)
+            && let Some(s) = val.as_str()
+        {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(truncate_text(trimmed, 100));
             }
         }
     }
@@ -122,14 +121,13 @@ fn extract_by_type_priority(
             continue;
         }
         let dt = f.data_type.to_lowercase();
-        if dt == "richtext" || dt == "editor" {
-            if let Some(val) = map.get(&f.name) {
-                if let Some(s) = val.as_str() {
-                    let stripped = strip_html_tags(s);
-                    if !stripped.is_empty() {
-                        return Some(truncate_text(&stripped, 60));
-                    }
-                }
+        if (dt == "richtext" || dt == "editor")
+            && let Some(val) = map.get(&f.name)
+            && let Some(s) = val.as_str()
+        {
+            let stripped = strip_html_tags(s);
+            if !stripped.is_empty() {
+                return Some(truncate_text(&stripped, 60));
             }
         }
     }
@@ -139,14 +137,13 @@ fn extract_by_type_priority(
         if is_sensitive(&f.name) {
             continue;
         }
-        if f.data_type.eq_ignore_ascii_case("email") {
-            if let Some(val) = map.get(&f.name) {
-                if let Some(s) = val.as_str() {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
-                    }
-                }
+        if f.data_type.eq_ignore_ascii_case("email")
+            && let Some(val) = map.get(&f.name)
+            && let Some(s) = val.as_str()
+        {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
             }
         }
     }
@@ -156,14 +153,13 @@ fn extract_by_type_priority(
         if is_sensitive(&f.name) {
             continue;
         }
-        if f.data_type.eq_ignore_ascii_case("url") {
-            if let Some(val) = map.get(&f.name) {
-                if let Some(s) = val.as_str() {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        return Some(truncate_text(trimmed, 80));
-                    }
-                }
+        if f.data_type.eq_ignore_ascii_case("url")
+            && let Some(val) = map.get(&f.name)
+            && let Some(s) = val.as_str()
+        {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(truncate_text(trimmed, 80));
             }
         }
     }
@@ -173,24 +169,24 @@ fn extract_by_type_priority(
         if is_sensitive(&f.name) {
             continue;
         }
-        if f.data_type.eq_ignore_ascii_case("select") {
-            if let Some(val) = map.get(&f.name) {
-                match val {
-                    Value::String(s) if !s.trim().is_empty() => {
-                        return Some(s.trim().to_string());
-                    }
-                    Value::Array(arr) => {
-                        let items: Vec<String> = arr
-                            .iter()
-                            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
-                            .filter(|s| !s.is_empty())
-                            .collect();
-                        if !items.is_empty() {
-                            return Some(items.join(", "));
-                        }
-                    }
-                    _ => {}
+        if f.data_type.eq_ignore_ascii_case("select")
+            && let Some(val) = map.get(&f.name)
+        {
+            match val {
+                Value::String(s) if !s.trim().is_empty() => {
+                    return Some(s.trim().to_string());
                 }
+                Value::Array(arr) => {
+                    let items: Vec<String> = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if !items.is_empty() {
+                        return Some(items.join(", "));
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -200,12 +196,11 @@ fn extract_by_type_priority(
         if is_sensitive(&f.name) {
             continue;
         }
-        if f.data_type.eq_ignore_ascii_case("number") {
-            if let Some(val) = map.get(&f.name) {
-                if let Value::Number(n) = val {
-                    return Some(n.to_string());
-                }
-            }
+        if f.data_type.eq_ignore_ascii_case("number")
+            && let Some(val) = map.get(&f.name)
+            && let Value::Number(n) = val
+        {
+            return Some(n.to_string());
         }
     }
 
@@ -215,14 +210,13 @@ fn extract_by_type_priority(
             continue;
         }
         let dt = f.data_type.to_lowercase();
-        if dt.contains("date") || dt.contains("time") {
-            if let Some(val) = map.get(&f.name) {
-                if let Some(s) = val.as_str() {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        return Some(trimmed.to_string());
-                    }
-                }
+        if (dt.contains("date") || dt.contains("time"))
+            && let Some(val) = map.get(&f.name)
+            && let Some(s) = val.as_str()
+        {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
             }
         }
     }
@@ -268,12 +262,12 @@ pub fn extract_record_title(record: &Record, schema: Option<&Collection>) -> Opt
             "description",
         ];
         for key in common_keys {
-            if let Some(val) = map.get(key) {
-                if let Some(s) = val.as_str() {
-                    let trimmed = s.trim();
-                    if !trimmed.is_empty() {
-                        return Some(truncate_text(trimmed, 100));
-                    }
+            if let Some(val) = map.get(key)
+                && let Some(s) = val.as_str()
+            {
+                let trimmed = s.trim();
+                if !trimmed.is_empty() {
+                    return Some(truncate_text(trimmed, 100));
                 }
             }
         }
@@ -473,10 +467,8 @@ pub fn relation_picker_modal(props: &RelationPickerModalProps) -> Html {
                                         return true;
                                     }
                                 }
-                                Value::Bool(b) => {
-                                    if b.to_string().contains(&q) {
-                                        return true;
-                                    }
+                                Value::Bool(b) if b.to_string().contains(&q) => {
+                                    return true;
                                 }
                                 _ => {}
                             }
@@ -529,7 +521,7 @@ pub fn relation_picker_modal(props: &RelationPickerModalProps) -> Html {
         })
     };
 
-    let total_pages = ((*total_records + per_page - 1) / per_page).max(1);
+    let total_pages = (*total_records).div_ceil(per_page).max(1);
     let can_prev = *page > 1;
     let can_next = *page < total_pages;
 
@@ -544,7 +536,6 @@ pub fn relation_picker_modal(props: &RelationPickerModalProps) -> Html {
 
     let on_next_page = {
         let page = page.clone();
-        let total_pages = total_pages;
         Callback::from(move |_| {
             if *page < total_pages {
                 page.set(*page + 1);

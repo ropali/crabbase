@@ -12,10 +12,10 @@ pub struct FileToken(pub Option<String>);
 
 fn refresh_file_token(token: UseStateHandle<Option<String>>) {
     wasm_bindgen_futures::spawn_local(async move {
-        if let Ok(value) = ApiClient::default().get_file_token().await {
-            if (*token).as_deref() != Some(value.as_str()) {
-                token.set(Some(value));
-            }
+        if let Ok(value) = ApiClient::default().get_file_token().await
+            && (*token).as_deref() != Some(value.as_str())
+        {
+            token.set(Some(value));
         }
     });
 }

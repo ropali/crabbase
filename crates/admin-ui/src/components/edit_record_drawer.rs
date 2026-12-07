@@ -778,7 +778,7 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                         let on_rt_change = Callback::from(move |new_val: String| {
                                                             on_dynamic_field_change.emit((key_clone.clone(), new_val));
                                                         });
-                                                        let textarea_id = format!("markdown-edit-{}", &key);
+                                                        let textarea_id = format!("markdown-edit-{}", key);
                                                         html! {
                                                             <div class="group" key={key.clone()}>
                                                                 <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">

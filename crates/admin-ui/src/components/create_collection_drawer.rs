@@ -45,10 +45,10 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
     let active_tab = use_state(|| "fields".to_string());
     let error_msg = use_state(|| None::<String>);
 
-    let fields = use_state(|| Vec::<CustomField>::new());
+    let fields = use_state(Vec::<CustomField>::new);
     let next_field_id = use_state(|| 0usize);
 
-    let indexes = use_state(|| Vec::<CustomIndex>::new());
+    let indexes = use_state(Vec::<CustomIndex>::new);
     let next_index_id = use_state(|| 0usize);
 
     let available_collections = use_state(Vec::<crate::models::collection::Collection>::new);
@@ -569,25 +569,25 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
             }
 
             for f in &fields_val {
-                if !f.name.is_empty() && f.data_type == "Relation" {
-                    if f.related_to.is_none() || f.related_to.as_ref().unwrap().is_empty() {
-                        error_msg.set(Some(format!(
-                            "Field '{}' of type Relation must specify a related collection",
-                            f.name
-                        )));
-                        return;
-                    }
+                if !f.name.is_empty()
+                    && f.data_type == "Relation"
+                    && (f.related_to.is_none() || f.related_to.as_ref().unwrap().is_empty())
+                {
+                    error_msg.set(Some(format!(
+                        "Field '{}' of type Relation must specify a related collection",
+                        f.name
+                    )));
+                    return;
                 }
-                if f.data_type == "Relation" || f.data_type == "File" {
-                    if let (Some(min), Some(max)) = (f.min_count, f.max_count) {
-                        if min > max {
-                            error_msg.set(Some(format!(
-                                "Field '{}' min items must be less than or equal to max items",
-                                f.name
-                            )));
-                            return;
-                        }
-                    }
+                if (f.data_type == "Relation" || f.data_type == "File")
+                    && let (Some(min), Some(max)) = (f.min_count, f.max_count)
+                    && min > max
+                {
+                    error_msg.set(Some(format!(
+                        "Field '{}' min items must be less than or equal to max items",
+                        f.name
+                    )));
+                    return;
                 }
             }
 
@@ -932,7 +932,6 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
 
                                                     let on_req_toggle = {
                                                         let update_field_required = update_field_required.clone();
-                                                        let f_req = f_req;
                                                         Callback::from(move |_: MouseEvent| {
                                                             update_field_required.emit((f_id, !f_req));
                                                         })
@@ -940,7 +939,6 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
 
                                                     let on_req_change = {
                                                         let update_field_required = update_field_required.clone();
-                                                        let f_req = f_req;
                                                         Callback::from(move |_: Event| {
                                                             update_field_required.emit((f_id, !f_req));
                                                         })
@@ -1376,7 +1374,6 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
 
                                                         let on_unique_toggle = {
                                                             let update_index_unique = update_index_unique.clone();
-                                                            let idx_unique = idx_unique;
                                                             Callback::from(move |_| {
                                                                 update_index_unique.emit((idx_id, !idx_unique));
                                                             })

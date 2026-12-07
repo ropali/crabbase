@@ -79,10 +79,10 @@ pub fn use_relation_labels(pairs: Vec<(String, String)>) -> HashMap<String, Stri
                         schemas.insert(target.clone(), schema);
                     }
                     let schema = schemas.get(&target).and_then(|s| s.as_ref());
-                    if let Ok(record) = client.get_record(&target, &id).await {
-                        if let Some(title) = extract_record_title(&record, schema) {
-                            resolved.insert(id, title);
-                        }
+                    if let Ok(record) = client.get_record(&target, &id).await
+                        && let Some(title) = extract_record_title(&record, schema)
+                    {
+                        resolved.insert(id, title);
                     }
                 }
 

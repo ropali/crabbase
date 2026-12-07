@@ -67,10 +67,10 @@ pub fn tokenize(input: &str) -> Vec<Token> {
                 let mut op = String::new();
                 op.push(chars.next().unwrap());
 
-                if let Some(&next_c) = chars.peek() {
-                    if next_c == '=' || next_c == '~' {
-                        op.push(chars.next().unwrap());
-                    }
+                if let Some(&next_c) = chars.peek()
+                    && (next_c == '=' || next_c == '~')
+                {
+                    op.push(chars.next().unwrap());
                 }
                 tokens.push(Token::Operator(op));
             }
