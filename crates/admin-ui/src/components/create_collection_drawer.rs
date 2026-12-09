@@ -674,7 +674,7 @@ pub fn create_collection_drawer(props: &CreateCollectionDrawerProps) -> Html {
                         on_success.emit(());
                     }
                     Err(e) => {
-                        error_msg.set(Some(format!("API Error: {}", e)));
+                        error_msg.set(Some(e.to_string()));
                     }
                 }
             });

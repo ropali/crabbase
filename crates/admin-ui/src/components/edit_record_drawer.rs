@@ -14,10 +14,28 @@ use crate::{
 #[derive(Properties, PartialEq)]
 pub struct EditRecordDrawerProps {
     pub collection_name: String,
+    pub collection_type: String,
     pub collection_fields: Vec<Field>,
     pub record: DynamicRow,
     pub on_close: Callback<()>,
     pub on_success: Callback<()>,
+}
+
+/// Fields that auth collections manage specially instead of rendering as
+/// generic inputs: system bookkeeping columns plus the dedicated email,
+/// password and verified controls.
+fn is_auth_system_field(name: &str) -> bool {
+    [
+        "id",
+        "created",
+        "updated",
+        "email",
+        "password",
+        "token_key",
+        "verified",
+    ]
+    .iter()
+    .any(|field| name.eq_ignore_ascii_case(field))
 }
 
 fn file_item_names(record: &DynamicRow, field: &str) -> HashMap<String, String> {
@@ -124,36 +142,6 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
     };
     let password = use_state(|| "".to_string());
     let confirm_password = use_state(|| "".to_string());
-    let username = {
-        let record = props.record.clone();
-        use_state(move || {
-            if let CellValue::Text(s) = record.get("username") {
-                s.clone()
-            } else {
-                "".to_string()
-            }
-        })
-    };
-    let name = {
-        let record = props.record.clone();
-        use_state(move || {
-            if let CellValue::Text(s) = record.get("name") {
-                s.clone()
-            } else {
-                "".to_string()
-            }
-        })
-    };
-    let website = {
-        let record = props.record.clone();
-        use_state(move || {
-            if let CellValue::Text(s) = record.get("website") {
-                s.clone()
-            } else {
-                "".to_string()
-            }
-        })
-    };
     let verified = {
         let record = props.record.clone();
         use_state(move || {
@@ -203,30 +191,6 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
         })
     };
 
-    let on_username_input = {
-        let username = username.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            username.set(input.value());
-        })
-    };
-
-    let on_name_input = {
-        let name = name.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            name.set(input.value());
-        })
-    };
-
-    let on_website_input = {
-        let website = website.clone();
-        Callback::from(move |e: InputEvent| {
-            let input: HtmlInputElement = e.target_unchecked_into();
-            website.set(input.value());
-        })
-    };
-
     let on_verified_change = {
         let verified = verified.clone();
         Callback::from(move |e: Event| {
@@ -255,13 +219,8 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
         let email = email.clone();
         let password = password.clone();
         let confirm_password = confirm_password.clone();
-        let username = username.clone();
-        let name = name.clone();
-        let website = website.clone();
         let verified = verified.clone();
-        let is_users = props.collection_name == "users";
-        let is_superusers = props.collection_name == "_superusers";
-        let is_auth = is_users || is_superusers;
+        let is_auth = props.collection_type.eq_ignore_ascii_case("auth");
 
         let fields = fields.clone();
         let on_success = props.on_success.clone();
@@ -294,115 +253,98 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                         serde_json::Value::String((*password).clone()),
                     );
                 }
-                if is_users {
-                    data_map.insert(
-                        "username".to_string(),
-                        serde_json::Value::String((*username).clone()),
-                    );
-                    data_map.insert(
-                        "name".to_string(),
-                        serde_json::Value::String((*name).clone()),
-                    );
-                    data_map.insert(
-                        "website".to_string(),
-                        serde_json::Value::String((*website).clone()),
-                    );
-                }
                 data_map.insert("verified".to_string(), serde_json::Value::Bool(*verified));
-            } else {
-                for f in &collection_fields {
-                    let dt = f.data_type.to_lowercase();
-                    if let Some(val) = fields.get(&f.name) {
-                        let json_val = match dt.as_str() {
-                            "bool" => {
-                                let b = val == "true";
-                                serde_json::Value::Bool(b)
-                            }
-                            "number" => {
-                                if let Ok(n) = val.parse::<f64>() {
-                                    if let Some(num) = serde_json::Number::from_f64(n) {
-                                        serde_json::Value::Number(num)
-                                    } else {
-                                        serde_json::Value::Null
-                                    }
+            }
+
+            for f in &collection_fields {
+                if is_auth && is_auth_system_field(&f.name) {
+                    continue;
+                }
+                let dt = f.data_type.to_lowercase();
+                if let Some(val) = fields.get(&f.name) {
+                    let json_val = match dt.as_str() {
+                        "bool" => {
+                            let b = val == "true";
+                            serde_json::Value::Bool(b)
+                        }
+                        "number" => {
+                            if let Ok(n) = val.parse::<f64>() {
+                                if let Some(num) = serde_json::Number::from_f64(n) {
+                                    serde_json::Value::Number(num)
                                 } else {
                                     serde_json::Value::Null
                                 }
+                            } else {
+                                serde_json::Value::Null
                             }
-                            "json" => {
-                                if let Ok(parsed) = serde_json::from_str(val) {
-                                    parsed
+                        }
+                        "json" => {
+                            if let Ok(parsed) = serde_json::from_str(val) {
+                                parsed
+                            } else {
+                                serde_json::Value::String(val.clone())
+                            }
+                        }
+                        "relation" => {
+                            if f.is_multiple() {
+                                if val.trim().is_empty() || val == "[]" {
+                                    serde_json::Value::Array(vec![])
+                                } else if let Ok(arr) = serde_json::from_str::<Vec<String>>(val) {
+                                    let json_arr: Vec<serde_json::Value> =
+                                        arr.into_iter().map(serde_json::Value::String).collect();
+                                    serde_json::Value::Array(json_arr)
                                 } else {
-                                    serde_json::Value::String(val.clone())
+                                    let list: Vec<serde_json::Value> = val
+                                        .split(',')
+                                        .map(|s| s.trim())
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| serde_json::Value::String(s.to_string()))
+                                        .collect();
+                                    serde_json::Value::Array(list)
                                 }
-                            }
-                            "relation" => {
-                                if f.is_multiple() {
-                                    if val.trim().is_empty() || val == "[]" {
-                                        serde_json::Value::Array(vec![])
-                                    } else if let Ok(arr) = serde_json::from_str::<Vec<String>>(val)
-                                    {
-                                        let json_arr: Vec<serde_json::Value> = arr
-                                            .into_iter()
-                                            .map(serde_json::Value::String)
-                                            .collect();
-                                        serde_json::Value::Array(json_arr)
-                                    } else {
-                                        let list: Vec<serde_json::Value> = val
-                                            .split(',')
-                                            .map(|s| s.trim())
-                                            .filter(|s| !s.is_empty())
-                                            .map(|s| serde_json::Value::String(s.to_string()))
-                                            .collect();
-                                        serde_json::Value::Array(list)
-                                    }
-                                } else {
-                                    if val.trim().is_empty() && !f.required {
-                                        serde_json::Value::Null
-                                    } else {
-                                        serde_json::Value::String(val.clone())
-                                    }
-                                }
-                            }
-                            "file" => {
-                                if f.is_multiple() {
-                                    if val.trim().is_empty() || val == "[]" {
-                                        serde_json::Value::Array(vec![])
-                                    } else if let Ok(arr) = serde_json::from_str::<Vec<String>>(val)
-                                    {
-                                        let json_arr: Vec<serde_json::Value> = arr
-                                            .into_iter()
-                                            .map(serde_json::Value::String)
-                                            .collect();
-                                        serde_json::Value::Array(json_arr)
-                                    } else {
-                                        let list: Vec<serde_json::Value> = val
-                                            .split(',')
-                                            .map(|s| s.trim())
-                                            .filter(|s| !s.is_empty())
-                                            .map(|s| serde_json::Value::String(s.to_string()))
-                                            .collect();
-                                        serde_json::Value::Array(list)
-                                    }
-                                } else if val.trim().is_empty() && !f.required {
-                                    serde_json::Value::Null
-                                } else {
-                                    serde_json::Value::String(val.clone())
-                                }
-                            }
-                            _ => {
-                                // Blank optional inputs (e.g. an untouched URL
-                                // or email) are sent as null rather than "",
-                                // which the API would reject during validation.
+                            } else {
                                 if val.trim().is_empty() && !f.required {
                                     serde_json::Value::Null
                                 } else {
                                     serde_json::Value::String(val.clone())
                                 }
                             }
-                        };
-                        data_map.insert(f.name.clone(), json_val);
-                    }
+                        }
+                        "file" => {
+                            if f.is_multiple() {
+                                if val.trim().is_empty() || val == "[]" {
+                                    serde_json::Value::Array(vec![])
+                                } else if let Ok(arr) = serde_json::from_str::<Vec<String>>(val) {
+                                    let json_arr: Vec<serde_json::Value> =
+                                        arr.into_iter().map(serde_json::Value::String).collect();
+                                    serde_json::Value::Array(json_arr)
+                                } else {
+                                    let list: Vec<serde_json::Value> = val
+                                        .split(',')
+                                        .map(|s| s.trim())
+                                        .filter(|s| !s.is_empty())
+                                        .map(|s| serde_json::Value::String(s.to_string()))
+                                        .collect();
+                                    serde_json::Value::Array(list)
+                                }
+                            } else if val.trim().is_empty() && !f.required {
+                                serde_json::Value::Null
+                            } else {
+                                serde_json::Value::String(val.clone())
+                            }
+                        }
+                        _ => {
+                            // Blank optional inputs (e.g. an untouched URL
+                            // or email) are sent as null rather than "",
+                            // which the API would reject during validation.
+                            if val.trim().is_empty() && !f.required {
+                                serde_json::Value::Null
+                            } else {
+                                serde_json::Value::String(val.clone())
+                            }
+                        }
+                    };
+                    data_map.insert(f.name.clone(), json_val);
                 }
             }
 
@@ -415,15 +357,13 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                         error_msg.set(None);
                         on_success.emit(())
                     }
-                    Err(err) => error_msg.set(Some(format!("API Error: {}", err))),
+                    Err(err) => error_msg.set(Some(err.to_string())),
                 }
             });
         })
     };
 
-    let is_users = props.collection_name == "users";
-    let is_superusers = props.collection_name == "_superusers";
-    let is_auth = is_users || is_superusers;
+    let is_auth = props.collection_type.eq_ignore_ascii_case("auth");
 
     let relation_modal_html =
         if let Some((field_name, target_col, is_multi)) = (*active_relation_modal).clone() {
@@ -571,57 +511,23 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                     <div class="w-11 h-6 bg-outline-variant peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
                                                 </label>
                                             </div>
-
-                                            {
-                                                if is_users {
-                                                    html! {
-                                                        <>
-                                                            <div class="group">
-                                                                <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">
-                                                                    <span class="material-symbols-outlined text-[14px]">{"alternate_email"}</span> {"username"}
-                                                                </label>
-                                                                <input class="w-full bg-white border border-outline-variant rounded p-3 font-code-md text-code-md text-on-surface outline-none" placeholder="username" type="text" value={(*username).clone()} oninput={on_username_input} />
-                                                            </div>
-
-                                                            <div class="group">
-                                                                <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">
-                                                                    <span class="material-symbols-outlined text-[14px]">{"badge"}</span> {"name"}
-                                                                </label>
-                                                                <input class="w-full bg-white border border-outline-variant rounded p-3 font-body-sm text-body-sm text-on-surface outline-none" placeholder="Full name" type="text" value={(*name).clone()} oninput={on_name_input} />
-                                                            </div>
-
-                                                            <div class="group">
-                                                                <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">
-                                                                    <span class="material-symbols-outlined text-[14px]">{"photo_camera"}</span> {"avatar"}
-                                                                </label>
-                                                                <div class="border-2 border-dashed border-outline-variant rounded-xl p-8 flex flex-col items-center justify-center bg-surface-container-lowest hover:bg-surface-container transition-colors cursor-pointer group-hover:border-primary">
-                                                                    <span class="material-symbols-outlined text-primary text-4xl mb-2">{"cloud_upload"}</span>
-                                                                    <p class="font-body-sm text-body-sm font-bold text-on-surface">{"Upload or drop new file"}</p>
-                                                                    <p class="font-label-xs text-label-xs text-on-surface-variant mt-1">{"PNG, JPG, SVG up to 5MB"}</p>
-                                                                </div>
-                                                            </div>
-
-                                                            <div class="group">
-                                                                <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">
-                                                                    <span class="material-symbols-outlined text-[14px]">{"link"}</span> {"website"}
-                                                                </label>
-                                                                <input class="w-full bg-white border border-outline-variant rounded p-3 font-body-sm text-body-sm text-on-surface outline-none" placeholder="https://example.com" type="url" value={(*website).clone()} oninput={on_website_input} />
-                                                            </div>
-                                                        </>
-                                                    }
-                                                } else {
-                                                    html! {}
-                                                }
-                                            }
                                         </>
                                     }
                                 } else {
-                                    html! {
-                                        <>
-                                            {
-                                                props.collection_fields.iter()
-                                                    .filter(|f| !matches!(f.name.as_str(), "id" | "created" | "updated"))
-                                                    .map(|f| {
+                                    html! {}
+                                }
+                            }
+
+                            {
+                                props.collection_fields.iter()
+                                    .filter(|f| {
+                                        if is_auth {
+                                            !is_auth_system_field(&f.name)
+                                        } else {
+                                            !matches!(f.name.as_str(), "id" | "created" | "updated")
+                                        }
+                                    })
+                                    .map(|f| {
                                                     let label_text = f.name.clone();
                                                     let key = f.name.clone();
 
@@ -1048,10 +954,6 @@ pub fn edit_record_drawer(props: &EditRecordDrawerProps) -> Html {
                                                         }
                                                     }
                                                 }).collect::<Html>()
-                                            }
-                                        </>
-                                    }
-                                }
                             }
                         </div>
                     </div>

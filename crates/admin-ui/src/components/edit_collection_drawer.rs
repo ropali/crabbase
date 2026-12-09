@@ -232,7 +232,7 @@ pub fn edit_collection_drawer(props: &EditCollectionDrawerProps) -> Html {
                         on_success.emit(collection);
                     }
                     Err(e) => {
-                        error_msg.set(Some(format!("API Error (truncate): {}", e)));
+                        error_msg.set(Some(e.to_string()));
                     }
                 }
             });
@@ -259,7 +259,7 @@ pub fn edit_collection_drawer(props: &EditCollectionDrawerProps) -> Html {
                         on_deleted.emit(());
                     }
                     Err(e) => {
-                        error_msg.set(Some(format!("API Error (delete): {}", e)));
+                        error_msg.set(Some(e.to_string()));
                     }
                 }
             });
@@ -773,7 +773,7 @@ pub fn edit_collection_drawer(props: &EditCollectionDrawerProps) -> Html {
                         on_success.emit(updated_col);
                     }
                     Err(e) => {
-                        error_msg.set(Some(format!("API Error: {}", e)));
+                        error_msg.set(Some(e.to_string()));
                     }
                 }
             });

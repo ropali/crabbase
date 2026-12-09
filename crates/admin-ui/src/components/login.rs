@@ -156,6 +156,7 @@ pub fn login(props: &LoginProps) -> Html {
                                 };
                                 let user_friendly_msg = if err_text.contains("HTTP Status 401")
                                     || err_text.contains("Unauthorized")
+                                    || err_text.contains("Authentication required")
                                 {
                                     "Invalid email or password. Please try again.".to_string()
                                 } else {

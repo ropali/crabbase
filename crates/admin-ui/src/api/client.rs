@@ -17,6 +17,66 @@ struct CachedFileToken {
 
 static FILE_TOKEN: Mutex<Option<CachedFileToken>> = Mutex::new(None);
 
+/// Maximum number of characters of a non-JSON error body kept in a message.
+const MAX_ERROR_BODY_CHARS: usize = 300;
+
+/// Turns an API error response into a short, human-readable message.
+///
+/// The API returns `{ "code": ..., "message": ..., "details": ... }`. Showing
+/// that raw JSON (or a whole HTML error page) in the admin UI is noise, so pull
+/// out the message and useful field context and fall back to the status code
+/// only when the body is not the expected JSON.
+fn format_api_error(status: u16, body: &str) -> String {
+    let trimmed = body.trim();
+
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        if let Some(message) = value.get("message").and_then(|m| m.as_str())
+            && !message.trim().is_empty()
+        {
+            let field = value
+                .get("details")
+                .and_then(|details| details.get("field"))
+                .and_then(|field| field.as_str())
+                .map(str::trim)
+                .filter(|field| !field.is_empty());
+
+            // Validation messages already name the offending field; only add
+            // it when the server left it out of the text.
+            if let Some(field) = field
+                && !message
+                    .to_ascii_lowercase()
+                    .contains(&field.to_ascii_lowercase())
+            {
+                return format!("{field}: {message}");
+            }
+
+            return message.to_string();
+        }
+
+        if let Some(code) = value.get("code").and_then(|code| code.as_str()) {
+            return format!("Request failed (HTTP {status}, {code})");
+        }
+    }
+
+    if trimmed.is_empty() {
+        format!("Request failed with HTTP status {status}")
+    } else {
+        format!(
+            "Request failed with HTTP status {status}: {}",
+            truncate_chars(trimmed, MAX_ERROR_BODY_CHARS)
+        )
+    }
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut truncated: String = text.chars().take(max).collect();
+    truncated.push('…');
+    truncated
+}
+
 pub struct ApiClient {
     base_url: String,
     token: Option<String>,
@@ -191,18 +251,12 @@ impl ApiClient {
         if response.status() == 401 {
             Self::handle_401();
             let text = response.text().await.unwrap_or_default();
-            return Err(gloo_net::Error::GlooError(format!(
-                "HTTP Status 401: Unauthorized. {}",
-                text
-            )));
+            return Err(gloo_net::Error::GlooError(format_api_error(401, &text)));
         }
         if !response.ok() {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
-            return Err(gloo_net::Error::GlooError(format!(
-                "HTTP Status {}: {}",
-                status, text
-            )));
+            return Err(gloo_net::Error::GlooError(format_api_error(status, &text)));
         }
 
         // A 200 carrying HTML is the SPA fallback answering for an API route,
@@ -784,5 +838,54 @@ impl ApiClient {
             .send()
             .await?;
         Self::check_response(res).await?.json().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_api_error, truncate_chars};
+
+    #[test]
+    fn validation_error_uses_server_message() {
+        let body = r#"{"code":"VALIDATION_ERROR","message":"field 'email' must not exceed 0 characters","details":{"field":"email"}}"#;
+        assert_eq!(
+            format_api_error(400, body),
+            "field 'email' must not exceed 0 characters"
+        );
+    }
+
+    #[test]
+    fn error_message_gets_field_prefix_when_missing() {
+        let body =
+            r#"{"code":"VALIDATION_ERROR","message":"is required","details":{"field":"email"}}"#;
+        assert_eq!(format_api_error(400, body), "email: is required");
+    }
+
+    #[test]
+    fn non_validation_error_uses_server_message() {
+        let body = r#"{"code":"CONFLICT","message":"Email already registered"}"#;
+        assert_eq!(format_api_error(409, body), "Email already registered");
+    }
+
+    #[test]
+    fn empty_body_falls_back_to_status() {
+        assert_eq!(
+            format_api_error(502, "   "),
+            "Request failed with HTTP status 502"
+        );
+    }
+
+    #[test]
+    fn plain_text_body_is_truncated() {
+        let body = "x".repeat(400);
+        let message = format_api_error(500, &body);
+        assert!(message.starts_with("Request failed with HTTP status 500: "));
+        assert!(message.ends_with('…'));
+        assert!(message.chars().count() < 400);
+    }
+
+    #[test]
+    fn truncate_chars_keeps_short_text() {
+        assert_eq!(truncate_chars("short", 10), "short");
     }
 }

@@ -598,6 +598,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
                                     html! {
                                         <CreateRecordDrawer
                                             collection_name={col.name.clone()}
+                                            collection_type={col.collection_type.clone()}
                                             collection_fields={col.fields.clone()}
                                             on_close={on_drawer_close}
                                             on_success={on_drawer_success}
@@ -639,6 +640,7 @@ pub fn data_page(props: &DataPageProps) -> Html {
                                         html! {
                                             <EditRecordDrawer
                                                 collection_name={col.name.clone()}
+                                                collection_type={col.collection_type.clone()}
                                                 collection_fields={col.fields.clone()}
                                                 record={record.clone()}
                                                 on_close={on_edit_record_drawer_close}
