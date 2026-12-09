@@ -19,6 +19,7 @@ pub struct ErrorBody {
 #[derive(Debug)]
 pub enum APIError {
     Validation { message: String, details: Value },
+    UnprocessableEntity { message: String, details: Value },
     NotFound { resource: String },
     Unauthorized,
     Forbidden,
@@ -31,6 +32,14 @@ impl APIError {
         match self {
             APIError::Validation { message, details } => (
                 StatusCode::BAD_REQUEST,
+                ErrorBody {
+                    code: "VALIDATION_ERROR",
+                    message: message.clone(),
+                    details: Some(details.clone()),
+                },
+            ),
+            APIError::UnprocessableEntity { message, details } => (
+                StatusCode::UNPROCESSABLE_ENTITY,
                 ErrorBody {
                     code: "VALIDATION_ERROR",
                     message: message.clone(),
@@ -104,6 +113,10 @@ pub enum RepositoryError {
         message: String,
         field: Option<String>,
     },
+    RuleValidation {
+        message: String,
+        field: Option<String>,
+    },
     OtherError(String),
     Forbidden(String),
 }
@@ -155,6 +168,10 @@ impl From<RepositoryError> for APIError {
                 message,
                 details: serde_json::json!({"field": field}),
             },
+            RepositoryError::RuleValidation { message, field } => APIError::UnprocessableEntity {
+                message,
+                details: serde_json::json!({"field": field}),
+            },
             RepositoryError::QueryFailed { message, source } => APIError::Internal {
                 message,
                 details: serde_json::json!({"source": source}),
@@ -191,6 +208,13 @@ impl std::fmt::Display for RepositoryError {
                     write!(f, "Validation Error on field '{}': {}", fld, message)
                 } else {
                     write!(f, "Validation Error:{}", message)
+                }
+            }
+            RepositoryError::RuleValidation { message, field } => {
+                if let Some(fld) = field {
+                    write!(f, "Rule Validation Error on field '{}': {}", fld, message)
+                } else {
+                    write!(f, "Rule Validation Error: {}", message)
                 }
             }
             RepositoryError::OtherError(msg) => write!(f, "Error: {}", msg),
@@ -334,6 +358,31 @@ mod tests {
         let (status, body) = err.to_status_and_body();
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert!(body.details.is_some());
+    }
+
+    #[test]
+    fn test_api_unprocessable_entity_status() {
+        let err = APIError::UnprocessableEntity {
+            message: "invalid list_rule".to_string(),
+            details: serde_json::json!({"field": "list_rule"}),
+        };
+        let (status, body) = err.to_status_and_body();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body.code, "VALIDATION_ERROR");
+        assert_eq!(body.message, "invalid list_rule");
+    }
+
+    #[test]
+    fn test_repository_rule_validation_converts_to_unprocessable_entity() {
+        let repo_err = RepositoryError::RuleValidation {
+            message: "invalid view_rule".to_string(),
+            field: Some("view_rule".to_string()),
+        };
+        let api_err: APIError = repo_err.into();
+        let (status, body) = api_err.to_status_and_body();
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body.code, "VALIDATION_ERROR");
+        assert!(body.message.contains("view_rule"));
     }
 
     // ── RepositoryError Display ───────────────────────────────────────────────

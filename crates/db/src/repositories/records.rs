@@ -534,13 +534,12 @@ impl RecordsRepository {
                 quote_ident(target_table)
             );
 
-            // Compile target view_rule if not admin
+            // Compile target view_rule if not admin. A malformed rule must fail
+            // closed: propagate the error instead of silently dropping the
+            // clause and returning records the caller may not view.
             let mut bindings: Vec<String> = Vec::new();
             if !is_admin
-                && let Some(rule_expr) = &target_col.view_rule
-                && !rule_expr.trim().is_empty()
-                && let Ok(Some(compiled)) =
-                    Self::compile_rule(&target_col.view_rule, sql_context, 1)
+                && let Some(compiled) = Self::compile_rule(&target_col.view_rule, sql_context, 1)?
             {
                 sql.push_str(&format!(" AND ({})", compiled.sql_clause));
                 bindings = compiled.bindings;
@@ -1560,6 +1559,107 @@ mod tests {
             .await
             .unwrap();
         assert!(listed.items.len() >= 3);
+    }
+
+    #[tokio::test]
+    async fn test_expand_invalid_target_view_rule_fails_closed() {
+        let pool = setup_pool("rec_expand_invalid_rule").await;
+        let col_repo = CollectionRepository::new(pool.clone());
+
+        // Rules are validated on save now, so simulate a legacy/malformed rule
+        // written directly to the database. Expand must not silently ignore it
+        // and leak the related records.
+        col_repo
+            .create(CreateCollectionRequest {
+                name: "authors".into(),
+                columns: vec![Column {
+                    name: "name".into(),
+                    data_type: DataTypes::PlainText,
+                    ..Default::default()
+                }],
+                collection_type: None,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        sqlx::query("UPDATE _collections SET view_rule = $1 WHERE name = 'authors'")
+            .bind("name ==")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        col_repo
+            .create(CreateCollectionRequest {
+                name: "posts".into(),
+                columns: vec![
+                    Column {
+                        name: "title".into(),
+                        data_type: DataTypes::PlainText,
+                        ..Default::default()
+                    },
+                    Column {
+                        name: "author".into(),
+                        data_type: DataTypes::Relation,
+                        related_to: Some("authors".to_string()),
+                        ..Default::default()
+                    },
+                ],
+                collection_type: None,
+                // Let non-admins list posts so the failure can only come from
+                // expand.
+                list_rule: Some(String::new()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        let repo = RecordsRepository::new(pool.clone());
+
+        let mut author_data = Map::new();
+        author_data.insert("name".to_string(), Value::String("Ada".to_string()));
+        let author = repo
+            .create_record(
+                "authors".to_string(),
+                CreateRecordRequest { data: author_data },
+                SqlContext::admin(),
+            )
+            .await
+            .unwrap();
+
+        let mut post_data = Map::new();
+        post_data.insert("title".to_string(), Value::String("Hello".to_string()));
+        post_data.insert("author".to_string(), Value::String(author.id.clone()));
+        repo.create_record(
+            "posts".to_string(),
+            CreateRecordRequest { data: post_data },
+            SqlContext::admin(),
+        )
+        .await
+        .unwrap();
+
+        let result = repo
+            .list(
+                "posts",
+                SqlContext::default(),
+                PaginationParams {
+                    page: Some(1),
+                    per_page: Some(10),
+                    filter: None,
+                    sort: None,
+                    expand: Some("author".to_string()),
+                    fields: None,
+                },
+            )
+            .await;
+
+        assert!(
+            matches!(
+                result,
+                Err(crabbase_core::errors::RepositoryError::Validation { .. })
+            ),
+            "expand must fail closed when the target view_rule is malformed, got: {result:?}"
+        );
     }
 
     #[tokio::test]

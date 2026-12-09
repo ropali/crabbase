@@ -304,6 +304,58 @@ async fn test_update_collection_add_column() {
     assert!(names.contains(&"done"), "done column not added: {names:?}");
 }
 
+/// Access rules are validated when saved; a malformed rule must return 422
+/// instead of being stored and failing later at query time.
+#[tokio::test]
+async fn test_update_collection_rejects_invalid_rule() {
+    let (app, token) = setup().await;
+    create_collection(&app, "rule_tasks", vec![text_col("title")], &token).await;
+
+    let res = app
+        .patch_json(
+            "/api/collections/rule_tasks",
+            json!({ "list_rule": "title ==" }),
+            &token,
+        )
+        .await;
+
+    let body = expect(res, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert_eq!(body["details"]["field"], "list_rule");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("list_rule")
+    );
+
+    // The bad rule was not persisted.
+    let res = app.get_auth("/api/collections/rule_tasks", &token).await;
+    let body = expect(res, StatusCode::OK).await;
+    assert_eq!(body["list_rule"], "");
+}
+
+#[tokio::test]
+async fn test_create_collection_rejects_invalid_rule() {
+    let (app, token) = setup().await;
+
+    let res = app
+        .post_json(
+            "/api/collections",
+            json!({
+                "name": "bad_rule_col",
+                "columns": [{ "name": "title", "type": "text" }],
+                "view_rule": "title =="
+            }),
+            Some(&token),
+        )
+        .await;
+
+    let body = expect(res, StatusCode::UNPROCESSABLE_ENTITY).await;
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert_eq!(body["details"]["field"], "view_rule");
+}
+
 // ─── Delete collection ────────────────────────────────────────────────────────
 
 #[tokio::test]

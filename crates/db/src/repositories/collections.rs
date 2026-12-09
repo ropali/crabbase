@@ -10,8 +10,42 @@ use crabbase_core::{
         Collection, CollectionListResponse, CollectionOptions, Column, CreateCollectionRequest,
         DataTypes, UpdateCollectionRequest,
     },
+    rules::{
+        compiler::{RulesSqlCompiler, SqlContext},
+        parser::{RuleParser, tokenize},
+    },
     utils::string_utils::{quote_ident, random_str},
 };
+
+/// Compiles an access rule with a synthetic request context so syntax errors
+/// are rejected when the rule is saved, not when it is later used in a query.
+fn validate_rule(name: &str, rule: &Option<String>) -> Result<(), RepositoryError> {
+    let Some(expr) = rule
+        .as_deref()
+        .map(str::trim)
+        .filter(|expr| !expr.is_empty())
+    else {
+        return Ok(());
+    };
+
+    let mut parser = RuleParser::new(tokenize(expr));
+    let ast = parser
+        .parse()
+        .map_err(|err| RepositoryError::RuleValidation {
+            message: format!("invalid {name}: {err}"),
+            field: Some(name.to_string()),
+        })?;
+
+    let mut compiler = RulesSqlCompiler::new(SqlContext::default());
+    compiler
+        .compile(&ast)
+        .map_err(|err| RepositoryError::RuleValidation {
+            message: format!("invalid {name}: {err}"),
+            field: Some(name.to_string()),
+        })?;
+
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct CollectionRepository {
@@ -38,6 +72,12 @@ impl CollectionRepository {
     ) -> Result<Collection, RepositoryError> {
         validate_identifier(&collection.name)?;
         validate_columns(&collection.columns)?;
+
+        validate_rule("list_rule", &collection.list_rule)?;
+        validate_rule("view_rule", &collection.view_rule)?;
+        validate_rule("create_rule", &collection.create_rule)?;
+        validate_rule("update_rule", &collection.update_rule)?;
+        validate_rule("delete_rule", &collection.delete_rule)?;
 
         let required_cols_for_auth_col = vec![
             Column {
@@ -312,6 +352,18 @@ impl CollectionRepository {
         let next_fields = payload.columns.unwrap_or_else(|| current.fields.clone());
         validate_columns(&next_fields)?;
 
+        let next_list_rule = payload.list_rule.or(current.list_rule);
+        let next_view_rule = payload.view_rule.or(current.view_rule);
+        let next_create_rule = payload.create_rule.or(current.create_rule);
+        let next_update_rule = payload.update_rule.or(current.update_rule);
+        let next_delete_rule = payload.delete_rule.or(current.delete_rule);
+
+        validate_rule("list_rule", &next_list_rule)?;
+        validate_rule("view_rule", &next_view_rule)?;
+        validate_rule("create_rule", &next_create_rule)?;
+        validate_rule("update_rule", &next_update_rule)?;
+        validate_rule("delete_rule", &next_delete_rule)?;
+
         for col in &next_fields {
             if col.data_type == DataTypes::Relation
                 && let Some(ref target) = col.related_to
@@ -343,12 +395,6 @@ impl CollectionRepository {
         let next_indexes_json = serde_json::to_string(&next_indexes).map_err(|e| {
             RepositoryError::OtherError(format!("unable to serialize indexes: {e}"))
         })?;
-
-        let next_list_rule = payload.list_rule.or(current.list_rule);
-        let next_view_rule = payload.view_rule.or(current.view_rule);
-        let next_create_rule = payload.create_rule.or(current.create_rule);
-        let next_update_rule = payload.update_rule.or(current.update_rule);
-        let next_delete_rule = payload.delete_rule.or(current.delete_rule);
 
         sqlx::query(
             "UPDATE _collections SET name = $1, fields = $2::jsonb, indexes = $3::jsonb, list_rule = $4, view_rule = $5, create_rule = $6, update_rule = $7, delete_rule = $8, updated = now() WHERE id = $9",
@@ -1270,5 +1316,81 @@ mod tests {
                 .iter()
                 .any(|idx| idx.contains("idx_test_schema_count"))
         );
+    }
+
+    #[tokio::test]
+    async fn test_create_collection_rejects_invalid_rule() {
+        let pool = setup_pool("col_create_invalid_rule").await;
+        let repo = CollectionRepository::new(pool.clone());
+
+        let req = CreateCollectionRequest {
+            name: "bad_rule_col".to_string(),
+            columns: vec![Column {
+                name: "title".to_string(),
+                data_type: DataTypes::PlainText,
+                ..Default::default()
+            }],
+            list_rule: Some("title ==".to_string()),
+            ..Default::default()
+        };
+
+        let err = repo.create(req).await.unwrap_err();
+        match err {
+            RepositoryError::RuleValidation { message, field } => {
+                assert_eq!(field.as_deref(), Some("list_rule"));
+                assert!(
+                    message.contains("list_rule"),
+                    "unexpected message: {message}"
+                );
+            }
+            other => panic!("expected RuleValidation, got: {other}"),
+        }
+
+        // The invalid collection must not have been created.
+        assert!(!repo.exists("bad_rule_col").await);
+    }
+
+    #[tokio::test]
+    async fn test_update_collection_rejects_invalid_rule() {
+        let pool = setup_pool("col_update_invalid_rule").await;
+        let repo = CollectionRepository::new(pool.clone());
+
+        repo.create(CreateCollectionRequest {
+            name: "rules_col".to_string(),
+            columns: vec![Column {
+                name: "title".to_string(),
+                data_type: DataTypes::PlainText,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+        let err = repo
+            .update(
+                "rules_col".to_string(),
+                UpdateCollectionRequest {
+                    view_rule: Some("title ~".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err();
+
+        match err {
+            RepositoryError::RuleValidation { message, field } => {
+                assert_eq!(field.as_deref(), Some("view_rule"));
+                assert!(
+                    message.contains("view_rule"),
+                    "unexpected message: {message}"
+                );
+            }
+            other => panic!("expected RuleValidation, got: {other}"),
+        }
+
+        // The stored rule is unchanged.
+        let stored = repo.get_by_name("rules_col").await.unwrap();
+        assert!(stored.view_rule.is_none());
     }
 }
