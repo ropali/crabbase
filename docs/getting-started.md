@@ -39,6 +39,7 @@ max_connections = 10
 [server]
 host = "0.0.0.0"
 port = 8989
+max_request_body_mb = 100   # request-body cap in MiB; default 100
 # Browser origins allowed to call the API cross-origin. Empty (default) allows
 # any origin (`*`). Same-origin requests never need an entry.
 # cors_origins = ["https://app.example.com", "http://localhost:3000"]
@@ -66,6 +67,8 @@ cors_origins = ["https://app.example.com", "http://localhost:3000"]
 ```
 
 Same-origin requests, including the embedded admin dashboard, do not need an entry. If the dashboard is reverse-proxied under its own domain, add that domain here too. The allowlist permits the usual REST methods and the `Authorization`, `Content-Type`, and `Accept` headers; auth uses `Authorization: Bearer` rather than cookies, so credentialed (cookie) CORS is intentionally not enabled.
+
+**Upload size limit:** `[server].max_request_body_mb` caps every request body in MiB, multipart uploads included. The default is 100 MiB; oversized requests get `413 PAYLOAD_TOO_LARGE`. Uploads are streamed through a temporary file, so multi-GB limits also require staging disk space and matching reverse-proxy body-size/timeout settings. See [Files & uploads → Large uploads](files-and-uploads.md#large-uploads).
 
 **Connection pool:** `max_connections` is parsed but not yet applied to the pool.
 

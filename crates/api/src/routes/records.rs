@@ -1,14 +1,19 @@
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Multipart, Path, Query, State},
+    extract::{
+        Multipart, Path, Query, State,
+        multipart::{Field, MultipartError},
+    },
     http::header,
     response::Response,
     routing::{get, post},
 };
 use serde_json::{Value, json};
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf};
+use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
 
 use crate::{
     middleware::auth::{RequestContext, resolve_file_token},
@@ -117,6 +122,89 @@ async fn delete_record(
     Ok(Json(json!({"details": "record deleted successfully."})))
 }
 
+/// Keeps the distinction multer already makes between a malformed request
+/// (400) and one that exceeded the configured body limit (413). Collapsing
+/// both into a generic validation error hides the actionable part: how large
+/// an upload is allowed to be.
+fn multipart_error(error: MultipartError, max_request_body_bytes: usize) -> APIError {
+    if error.status() == axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+        return APIError::PayloadTooLarge {
+            message: format!(
+                "upload exceeds the {} MiB request body limit",
+                max_request_body_bytes / (1024 * 1024)
+            ),
+        };
+    }
+
+    APIError::Validation {
+        message: format!("invalid multipart form data: {}", error.body_text()),
+        details: Value::Null,
+    }
+}
+
+/// A multipart part spooled to disk for streaming into storage.
+///
+/// Dropping it removes the temp file, so both success and every error path
+/// leave the staging directory clean.
+struct StagedUpload {
+    path: PathBuf,
+    file_name: String,
+    content_type: String,
+    size_bytes: usize,
+}
+
+impl Drop for StagedUpload {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Reads a multipart part in chunks into a temp file. Memory use stays bounded
+/// regardless of the part size, which is what makes multi-GB uploads possible.
+async fn stage_upload(
+    mut field: Field<'_>,
+    max_request_body_bytes: usize,
+) -> Result<StagedUpload, APIError> {
+    let path = std::env::temp_dir().join(format!("crabbase-upload-{}.part", Uuid::new_v4()));
+    let mut staged = StagedUpload {
+        path,
+        file_name: field.file_name().unwrap_or("unnamed").to_string(),
+        content_type: field
+            .content_type()
+            .unwrap_or("application/octet-stream")
+            .to_string(),
+        size_bytes: 0,
+    };
+
+    let mut file = tokio::fs::File::create(&staged.path)
+        .await
+        .map_err(|e| APIError::Internal {
+            message: "failed to create upload staging file".to_string(),
+            details: Value::String(e.to_string()),
+        })?;
+
+    while let Some(chunk) = field
+        .chunk()
+        .await
+        .map_err(|e| multipart_error(e, max_request_body_bytes))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| APIError::Internal {
+                message: "failed to write upload staging file".to_string(),
+                details: Value::String(e.to_string()),
+            })?;
+        staged.size_bytes = staged.size_bytes.saturating_add(chunk.len());
+    }
+
+    file.flush().await.map_err(|e| APIError::Internal {
+        message: "failed to flush upload staging file".to_string(),
+        details: Value::String(e.to_string()),
+    })?;
+
+    Ok(staged)
+}
+
 async fn upload_record_file(
     Path(name): Path<String>,
     State(state): State<AppState>,
@@ -129,6 +217,8 @@ async fn upload_record_file(
         .await
         .map_err(APIError::from)?;
 
+    let max_request_body_bytes = state.max_request_body_bytes;
+
     // Multipart parts named after a file column get that column's constraints.
     // Parts that do not match a file column keep the generic upload behavior.
     let file_columns: Vec<&crabbase_core::models::Column> = collection
@@ -137,24 +227,15 @@ async fn upload_record_file(
         .filter(|c| c.data_type == DataTypes::File)
         .collect();
 
-    let mut file_inputs = Vec::new();
+    let mut staged_inputs = Vec::new();
     let mut part_counts: HashMap<String, usize> = HashMap::new();
 
     while let Some(field) = multipart
         .next_field()
         .await
-        .map_err(|e| APIError::Validation {
-            message: format!("invalid multipart: {e}"),
-            details: Value::Null,
-        })?
+        .map_err(|e| multipart_error(e, max_request_body_bytes))?
     {
         let part_name = field.name().unwrap_or("file").to_string();
-        let file_name = field.file_name().unwrap_or("unnamed").to_string();
-        let content_type = field
-            .content_type()
-            .unwrap_or("application/octet-stream")
-            .to_string();
-
         let column = file_columns.iter().copied().find(|c| c.name == part_name);
 
         if let Some(col) = column {
@@ -181,34 +262,35 @@ async fn upload_record_file(
             }
         }
 
-        let bytes = field.bytes().await.map_err(|e| APIError::Validation {
-            message: format!("failed to read field: {e}"),
-            details: Value::Null,
-        })?;
+        let staged = stage_upload(field, max_request_body_bytes).await?;
 
         if let Some(col) = column {
-            col.validate_file_upload(&file_name, &content_type, bytes.len())
+            col.validate_file_upload(&staged.file_name, &staged.content_type, staged.size_bytes)
                 .map_err(|message| APIError::Validation {
                     message,
                     details: Value::Null,
                 })?;
         }
 
-        file_inputs.push(crabbase_files::UploadFileInput::new(
-            file_name,
-            content_type,
-            bytes.to_vec(),
-        ));
+        staged_inputs.push(staged);
     }
 
-    if file_inputs.is_empty() {
+    if staged_inputs.is_empty() {
         return Err(APIError::Validation {
             message: "No file was uploaded".to_string(),
             details: Value::Null,
         });
     }
 
-    let uploaded_results = state.file_service().upload(&name, file_inputs).await?;
+    let mut uploaded_results = Vec::with_capacity(staged_inputs.len());
+    for staged in &staged_inputs {
+        uploaded_results.push(
+            state
+                .file_service()
+                .upload_from_path(&name, &staged.file_name, &staged.content_type, &staged.path)
+                .await?,
+        );
+    }
 
     // Response mirrors the stored `_files` metadata rows. The rare case where an
     // object was stored but its metadata row could not be written falls back to

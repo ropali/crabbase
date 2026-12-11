@@ -10,6 +10,11 @@ max_connections = 10
 [server]
 host = "0.0.0.0"
 port = 8989
+# Maximum accepted request body, in MiB (multipart uploads included).
+# Defaults to 100 when omitted. Uploads are streamed through the OS temp
+# directory, so large values need staging disk space, and reverse proxies
+# need their own body-size/timeout limits raised too.
+max_request_body_mb = 100
 # Browser origins allowed to call the API cross-origin. Empty (default) allows
 # any origin (`*`). Same-origin requests, including the embedded admin
 # dashboard, never need an entry. Set an allowlist in production, e.g.:

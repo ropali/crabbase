@@ -9,7 +9,8 @@ use axum::{Json, Router, response::Html, routing::get};
 use serde_json::{Value, json};
 use state::AppState;
 
-/// Upper bound for request bodies (multipart file uploads included).
+/// Upper bound for request bodies (multipart file uploads included) when the
+/// host config does not override it.
 pub const MAX_REQUEST_BODY_BYTES: usize = 100 * 1024 * 1024;
 
 #[cfg(debug_assertions)]
@@ -19,6 +20,7 @@ const OPENAPI_JSON: &str = include_str!("../../../openapi.json");
 const SWAGGER_HTML: &str = include_str!("routes/swagger.html");
 
 pub fn get_app_routes(state: AppState) -> Router {
+    let max_request_body_bytes = state.max_request_body_bytes;
     let collections_router = routes::collections::get_routes(state.clone());
     let mut api = Router::new()
         .nest("/collections", collections_router.clone())
@@ -31,7 +33,7 @@ pub fn get_app_routes(state: AppState) -> Router {
         .nest("/jobs", routes::jobs::get_routes(state.clone()))
         .nest("/logs", routes::logs::get_routes(state.clone()))
         .route("/health", get(health))
-        .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
+        .layer(DefaultBodyLimit::max(max_request_body_bytes))
         .layer(from_fn(middleware::log::log_requests))
         .with_state(state);
 

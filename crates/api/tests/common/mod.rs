@@ -115,10 +115,17 @@ pub struct TestApp {
 
 impl TestApp {
     pub async fn new(schema_prefix: &str) -> Self {
+        Self::new_with_body_limit(schema_prefix, crabbase_api::MAX_REQUEST_BODY_BYTES).await
+    }
+
+    /// Like [`TestApp::new`], but with a custom request-body cap so tests can
+    /// exercise the 413 path without sending 100 MiB.
+    pub async fn new_with_body_limit(schema_prefix: &str, max_request_body_bytes: usize) -> Self {
         let db = TestDb::new(schema_prefix).await;
         let state = AppState {
             db: db.pool.clone(),
             logs: None,
+            max_request_body_bytes,
         };
         let router = get_app_routes(state);
         Self { router, db }

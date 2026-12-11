@@ -111,6 +111,7 @@ async fn logs_api_lists_filters_and_aggregates() {
     let router = get_app_routes(AppState {
         db: app.db.pool.clone(),
         logs: Some(pool.clone()),
+        max_request_body_bytes: crabbase_api::MAX_REQUEST_BODY_BYTES,
     });
 
     // Unauthenticated access is rejected before the log target is touched.

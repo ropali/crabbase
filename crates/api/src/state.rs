@@ -17,6 +17,9 @@ pub struct AppState {
     /// Read pool for the audit log target. `None` when `[logging.database]` is
     /// disabled; the logs API then reports `enabled: false` instead of failing.
     pub logs: Option<Pool<Postgres>>,
+    /// Maximum accepted request body in bytes. Enforced by the API router and
+    /// echoed in the 413 message for oversized uploads.
+    pub max_request_body_bytes: usize,
 }
 
 impl AppState {

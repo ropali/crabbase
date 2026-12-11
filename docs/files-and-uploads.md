@@ -103,8 +103,9 @@ matches a file column. `min` is checked when the record is created or updated,
 because a single upload request cannot know how many files the finished record
 will contain.
 
-There is no storage quota. The per-column `max_size` and the request size limit
-(100 MB) are the controls.
+There is no storage quota. The per-column `max_size` and the configurable
+request-body limit (`[server].max_request_body_mb`, default 100 MiB) are the
+controls.
 
 ---
 
@@ -194,11 +195,62 @@ The response contains one entry per part, in order.
 
 ### Upload limits
 
-- The entire request body is capped at **100 MB**, including all parts.
+- The entire request body is capped by `[server].max_request_body_mb` in
+  `crabbase.toml`, in MiB. The default is **100 MiB**. It applies to all parts
+  and to every API request, not only uploads.
+- Exceeding the cap returns `413 PAYLOAD_TOO_LARGE`:
+
+  ```json
+  {
+    "code": "PAYLOAD_TOO_LARGE",
+    "message": "upload exceeds the 100 MiB request body limit"
+  }
+  ```
+
+  Raise it in the config file:
+
+  ```toml
+  [server]
+  max_request_body_mb = 10240   # 10 GiB; remember multipart overhead
+  ```
+
 - A part named after a file column must satisfy that column's `max_size`,
   `mime_types`, and `pattern`; otherwise the request fails with `400`.
 - A part with no file name is stored as `unnamed`.
 - File names are sanitized to a single path component before storage.
+
+### Large uploads
+
+Uploads are streamed, not buffered in memory. Each multipart part is written in
+chunks to a temporary file, then streamed to the active storage backend. S3
+uploads above 64 MiB use multipart upload automatically. This keeps server
+memory flat, but multi-GB uploads have deployment requirements:
+
+- **Temporary disk space.** Staging uses the OS temp directory
+  (`std::env::temp_dir()`, usually `/tmp`). It needs free space at least the
+  total size of the files in the request. If `/tmp` is a RAM-backed `tmpfs`,
+  large uploads consume RAM and can OOM — point `TMPDIR` at a disk-backed
+  filesystem instead.
+- **Local storage needs space twice.** The local backend copies the staged file
+  into its upload directory, so that filesystem also needs room for the file.
+- **Reverse proxies need matching limits.** nginx, Caddy, Traefik, Cloudflare,
+  and load balancers enforce their own body-size and timeout limits. For nginx:
+
+  ```nginx
+  client_max_body_size 10g;
+  proxy_read_timeout 3600s;
+  proxy_send_timeout 3600s;
+  ```
+
+  A `413` from the proxy never reaches Crabbase; adjust the proxy first.
+- **No resumable uploads.** A dropped connection restarts the whole request.
+  Multi-GB uploads over unreliable links should use a resumable/direct-to-S3
+  flow outside this endpoint.
+- **S3 limits.** Multipart supports objects up to 5 TiB; Crabbase's part sizing
+  stays within S3's 10,000-part limit.
+
+Per-column `max_size` still applies to large files when the multipart part name
+matches a file column.
 
 ---
 
@@ -481,7 +533,9 @@ Credentials are stored in the settings table; protect admin access accordingly.
 
 ## Limits and caveats
 
-- Upload requests are capped at **100 MB**.
+- Upload requests are capped by `[server].max_request_body_mb` (default
+  **100 MiB**). Large uploads also need temp disk space and matching
+  reverse-proxy limits — see [Large uploads](#large-uploads).
 - Per-file size limits come from `max_size` on the column, in bytes.
 - There is no per-file permission model; access is collection-wide via
   `view_rule`.
@@ -503,6 +557,8 @@ Credentials are stored in the settings table; protect admin access accordingly.
 | `403` on upload | `create_rule` is `null` (admin only) or the caller does not satisfy it. |
 | `403` on download | No token/Bearer sent for a protected file, `view_rule` is `null`, the caller does not satisfy it, or the rule depends on record fields. |
 | `404` on a collection file URL | The file ID/key does not exist or belongs to a different collection. |
+| `413 PAYLOAD_TOO_LARGE` | Request body exceeds `[server].max_request_body_mb`. Raise it in the config and check any reverse-proxy body limit. |
+| `500: failed to create/write upload staging file` | The OS temp directory is unwritable or full. Point `TMPDIR` at a disk-backed directory with enough free space. |
 | `400: No file was uploaded` | The multipart request contained no parts. |
 | `400: field 'x' accepts a single file` | More than one part was sent for a single-file column. |
 | `400: unsupported MIME type` | The part's `Content-Type` does not match `mime_types`. |

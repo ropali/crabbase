@@ -73,6 +73,9 @@ pub struct ServerSection {
     pub host: String,
     pub port: u16,
     pub cors_origins: Vec<String>,
+    /// Maximum accepted request body, in MiB. Multipart file uploads are
+    /// subject to this limit.
+    pub max_request_body_mb: usize,
 }
 
 impl Default for ServerSection {
@@ -81,6 +84,7 @@ impl Default for ServerSection {
             host: "0.0.0.0".to_string(),
             port: 8989,
             cors_origins: Vec::new(),
+            max_request_body_mb: 100,
         }
     }
 }
@@ -273,6 +277,9 @@ pub struct Config {
     pub server_bind_addr: String,
     pub max_db_conn: u32,
     pub admin_bind_addr: String,
+    /// Maximum accepted request body in bytes, from
+    /// `[server].max_request_body_mb`.
+    pub max_request_body_bytes: usize,
     pub initial_users: Option<Vec<InitialUser>>,
     /// Allowed browser origins for CORS. Empty means any origin.
     pub cors_origins: Vec<String>,
@@ -313,6 +320,17 @@ impl Config {
         let cors_origins = parse_cors_origins(&server.cors_origins)
             .map_err(|e| format!("Invalid configuration: {e}"))?;
 
+        if server.max_request_body_mb == 0 {
+            return Err(
+                "Invalid configuration: server.max_request_body_mb must be greater than 0".into(),
+            );
+        }
+
+        let max_request_body_bytes = server
+            .max_request_body_mb
+            .checked_mul(1024 * 1024)
+            .ok_or("Invalid configuration: server.max_request_body_mb is too large")?;
+
         if let Some(logging_db) = &logging.database
             && logging_db.enabled
         {
@@ -327,6 +345,7 @@ impl Config {
             server_bind_addr: format!("{}:{}", server.host, server.port),
             max_db_conn: db.max_connections,
             admin_bind_addr: format!("{}:{}", admin.host, admin.port),
+            max_request_body_bytes,
             initial_users: file_cfg.initial_users,
             cors_origins,
             logging,
@@ -338,7 +357,43 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_cors_origins;
+    use super::{Config, FileConfig, parse_cors_origins};
+
+    const BASE_CONFIG: &str = r#"
+[database]
+password = "secret"
+
+[server]
+host = "127.0.0.1"
+{server_extra}
+
+[admin]
+host = "127.0.0.1"
+port = 9898
+"#;
+
+    fn parse_config(server_extra: &str) -> Result<Config, Box<dyn std::error::Error>> {
+        let raw = BASE_CONFIG.replace("{server_extra}", server_extra);
+        let file: FileConfig = toml::from_str(&raw)?;
+        Config::from_file(file)
+    }
+
+    #[test]
+    fn request_body_limit_defaults_to_100_mib() {
+        let cfg = parse_config("").unwrap();
+        assert_eq!(cfg.max_request_body_bytes, 100 * 1024 * 1024);
+    }
+
+    #[test]
+    fn request_body_limit_reads_mebibytes_from_config() {
+        let cfg = parse_config("max_request_body_mb = 250").unwrap();
+        assert_eq!(cfg.max_request_body_bytes, 250 * 1024 * 1024);
+    }
+
+    #[test]
+    fn request_body_limit_rejects_zero() {
+        assert!(parse_config("max_request_body_mb = 0").is_err());
+    }
 
     #[test]
     fn accepts_origins_and_strips_trailing_slash() {

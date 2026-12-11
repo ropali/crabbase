@@ -4,7 +4,9 @@ use crabbase_db::repositories::settings::SettingsRepository;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
+use std::path::Path;
 use std::time::Duration;
+use tokio::io::AsyncReadExt;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
@@ -82,15 +84,36 @@ fn sanitize_file_name(file_name: &str) -> String {
     cleaned
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+fn hex_digest(digest: impl AsRef<[u8]>) -> String {
     use std::fmt::Write;
 
-    let digest = Sha256::digest(bytes);
+    let digest = digest.as_ref();
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
         let _ = write!(hex, "{byte:02x}");
     }
     hex
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex_digest(Sha256::digest(bytes))
+}
+
+/// Hashes a file in fixed-size chunks so the file is never held in memory.
+async fn sha256_file(path: &Path) -> std::io::Result<String> {
+    let mut file = tokio::fs::File::open(path).await?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 1024 * 1024];
+
+    loop {
+        let n = file.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+
+    Ok(hex_digest(hasher.finalize()))
 }
 
 fn map_storage_error(op: &str, e: StorageError) -> APIError {
@@ -250,39 +273,127 @@ impl FileUploadService {
                     details: serde_json::Value::Null,
                 })?;
 
-            // Best-effort metadata. Failing the request here would report an error
-            // for an upload that actually succeeded, and a retry would orphan the
-            // object we just stored. Instead log it: the object stays reachable and
-            // `locate_and_heal` adopts it on first read.
-            let record = match self
-                .files_repo
-                .create(&NewFile {
-                    key: key.clone(),
+            results.push(
+                self.record_upload(
+                    key,
                     backend,
-                    container: container.clone(),
-                    original_name: file_name,
-                    content_type: file.content_type,
+                    container.clone(),
+                    file_name,
+                    file.content_type,
                     size_bytes,
-                    checksum: Some(checksum),
-                    collection_name: collection_name.to_string(),
-                })
-                .await
-            {
-                Ok(row) => Some(row),
-                Err(e) => {
-                    warn!(key = %key, error = %e, "stored object but failed to record its metadata");
-                    None
-                }
-            };
-
-            results.push(UploadedFile {
-                key,
-                backend,
-                record,
-            });
+                    checksum,
+                    collection_name,
+                )
+                .await,
+            );
         }
 
         Ok(results)
+    }
+
+    /// Stores an object by streaming it from a file on disk.
+    ///
+    /// This is the large-upload path: the caller can stage a multipart part to
+    /// a temp file, and neither this method nor the storage backend needs to
+    /// hold the payload in memory.
+    pub async fn upload_from_path(
+        &self,
+        collection_name: &str,
+        file_name: &str,
+        content_type: &str,
+        path: &Path,
+    ) -> Result<UploadedFile, APIError> {
+        let storage = self.resolve_storage().await?;
+        let backend = storage.backend();
+        let container = storage.container().into_owned();
+
+        let file_name = sanitize_file_name(file_name);
+        let key = format!("uploads/{}/{}", Uuid::new_v4(), file_name);
+
+        let size_bytes = tokio::fs::metadata(path)
+            .await
+            .map_err(|e| APIError::Internal {
+                message: "failed to stat upload".to_string(),
+                details: serde_json::Value::String(e.to_string()),
+            })?
+            .len();
+        let size_bytes = i64::try_from(size_bytes).map_err(|_| APIError::Validation {
+            message: "file is too large".to_string(),
+            details: serde_json::Value::Null,
+        })?;
+
+        let checksum = sha256_file(path).await.map_err(|e| APIError::Internal {
+            message: "failed to hash upload".to_string(),
+            details: serde_json::Value::String(e.to_string()),
+        })?;
+
+        // Bytes first: a row must never point at an object that isn't there.
+        storage
+            .put_object_from_path(&key, path, content_type)
+            .await
+            .map_err(|e| APIError::Internal {
+                message: format!("put_object failed: {e}"),
+                details: serde_json::Value::Null,
+            })?;
+
+        Ok(self
+            .record_upload(
+                key,
+                backend,
+                container,
+                file_name,
+                content_type.to_string(),
+                size_bytes,
+                checksum,
+                collection_name,
+            )
+            .await)
+    }
+
+    /// Best-effort metadata write shared by the in-memory and file-backed
+    /// upload paths.
+    #[allow(clippy::too_many_arguments)]
+    async fn record_upload(
+        &self,
+        key: String,
+        backend: FileBackend,
+        container: String,
+        file_name: String,
+        content_type: String,
+        size_bytes: i64,
+        checksum: String,
+        collection_name: &str,
+    ) -> UploadedFile {
+        // Failing the request here would report an error for an upload that
+        // actually succeeded, and a retry would orphan the object we just
+        // stored. Instead log it: the object stays reachable and
+        // `locate_and_heal` adopts it on first read.
+        let record = match self
+            .files_repo
+            .create(&NewFile {
+                key: key.clone(),
+                backend,
+                container,
+                original_name: file_name,
+                content_type,
+                size_bytes,
+                checksum: Some(checksum),
+                collection_name: collection_name.to_string(),
+            })
+            .await
+        {
+            Ok(row) => Some(row),
+            Err(e) => {
+                warn!(key = %key, error = %e, "stored object but failed to record its metadata");
+                None
+            }
+        };
+
+        UploadedFile {
+            key,
+            backend,
+            record,
+        }
     }
 
     /// Stores a single uploaded object for a collection.

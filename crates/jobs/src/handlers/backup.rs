@@ -182,21 +182,15 @@ async fn resolve_storage(ctx: &JobContext) -> Result<Box<dyn FileStorage>, JobEr
         .map_err(|e| JobError::Retryable(format!("resolve backup storage: {e:?}")))
 }
 
-async fn upload_backup(
-    ctx: &JobContext,
-    filename: &str,
-    path: &PathBuf,
-) -> Result<String, JobError> {
+async fn upload_backup(ctx: &JobContext, filename: &str, path: &Path) -> Result<String, JobError> {
     let storage = resolve_storage(ctx).await?;
 
-    let bytes = tokio::fs::read(path)
-        .await
-        .map_err(|e| JobError::Retryable(format!("read backup for upload: {e}")))?;
-
+    // The dump can be multi-GB. S3Storage streams it (multipart above a
+    // threshold) so this process never holds the whole artifact in memory.
     storage
-        .put_object(
+        .put_object_from_path(
             &crate::repository::backup_object_key(filename),
-            bytes,
+            path,
             "application/octet-stream",
         )
         .await

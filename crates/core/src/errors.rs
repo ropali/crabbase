@@ -19,6 +19,7 @@ pub struct ErrorBody {
 #[derive(Debug)]
 pub enum APIError {
     Validation { message: String, details: Value },
+    PayloadTooLarge { message: String },
     UnprocessableEntity { message: String, details: Value },
     NotFound { resource: String },
     Unauthorized,
@@ -36,6 +37,14 @@ impl APIError {
                     code: "VALIDATION_ERROR",
                     message: message.clone(),
                     details: Some(details.clone()),
+                },
+            ),
+            APIError::PayloadTooLarge { message } => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                ErrorBody {
+                    code: "PAYLOAD_TOO_LARGE",
+                    message: message.clone(),
+                    details: None,
                 },
             ),
             APIError::UnprocessableEntity { message, details } => (
@@ -299,6 +308,18 @@ mod tests {
     }
 
     // ── APIError status codes ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_api_payload_too_large_status() {
+        let (status, body) = APIError::PayloadTooLarge {
+            message: "upload exceeds the 100 MiB request body limit".to_string(),
+        }
+        .to_status_and_body();
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body.code, "PAYLOAD_TOO_LARGE");
+        assert!(body.message.contains("100 MiB"));
+        assert!(body.details.is_none());
+    }
 
     #[test]
     fn test_api_unauthorized_status() {

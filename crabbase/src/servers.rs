@@ -202,6 +202,7 @@ pub async fn run_server(
     let app_state = AppState {
         db: db_pool,
         logs: logs_pool(config),
+        max_request_body_bytes: config.max_request_body_bytes,
     };
 
     let cors = cors_layer(config);
@@ -227,6 +228,7 @@ pub async fn run_admin(
     let app_state = AppState {
         db: db_pool,
         logs: logs_pool(config),
+        max_request_body_bytes: config.max_request_body_bytes,
     };
     let api = get_app_routes(app_state)
         .layer(cors_layer(config))

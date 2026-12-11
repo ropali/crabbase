@@ -898,6 +898,46 @@ async fn test_file_field_stores_file_id_and_enriches_list_paths() {
 }
 
 #[tokio::test]
+async fn test_upload_over_configured_body_limit_returns_413() {
+    const LIMIT: usize = 1024 * 1024;
+    let app = TestApp::new_with_body_limit("rec_api_body_limit", LIMIT).await;
+    insert_superuser(&app.db.pool, "admin@test.com", "admin_pw").await;
+    let token = login(&app, "_superusers", "admin@test.com", "admin_pw").await;
+
+    create_collection(&app, "limited_uploads", vec![file_col("file")], &token).await;
+
+    let payload = vec![0u8; LIMIT + 1024];
+    let res = app
+        .post_multipart(
+            "/api/collections/limited_uploads/records/upload",
+            "large.bin",
+            "application/octet-stream",
+            &payload,
+            Some(&token),
+        )
+        .await;
+
+    let status = res.status();
+    let body = body_json(res).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(body["code"], "PAYLOAD_TOO_LARGE");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("1 MiB")),
+        "body: {body}"
+    );
+
+    // The rejected upload must not leave metadata or an object behind.
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM _files WHERE collection_name = 'limited_uploads'")
+            .fetch_one(&app.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn test_collection_files_association_and_listing() {
     let (app, token) = setup().await;
 

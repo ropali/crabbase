@@ -201,7 +201,7 @@ curl -X POST http://localhost:8989/api/collections/articles/records/upload \
 - **Target Collection (`{name}`)**: Must match an existing collection in the database (e.g. `articles`, `users`, `posts`). If the collection does not exist, a `404 Not Found` is returned.
 - **Collection Linkage**: Uploads record the `collection_name` in the `_files` metadata table, allowing multiple files to be tracked and retrieved per collection.
 - **Field-aware uploads**: When a multipart part is named after a `File` column of the collection (e.g. `-F 'cover=@photo.png'`), the column's `max_size` (bytes), `mime_types` (supports wildcards like `image/*` or `*/*`), and `pattern` (regex matched against the original file name, e.g. `\.(png|jpe?g)$`) are enforced. A single-file column (`max` unset or `max: 1`) rejects more than one part for the same field name; a multi-file column (`max > 1` or `min > 1`) accepts up to `max` parts. Parts that do not match a column name are stored without field-level constraints.
-- **Request size limit**: multipart bodies are capped at 100 MB per request.
+- **Request size limit**: multipart bodies are capped by `[server].max_request_body_mb` (default 100 MiB). Uploads are streamed through a temp file, so multi-GB files also need staging disk space and matching reverse-proxy limits — see [Files & uploads](files-and-uploads.md#large-uploads).
 - **Response**: the `files` array mirrors the stored `_files` metadata rows:
   ```json
   {
