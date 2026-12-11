@@ -95,6 +95,7 @@ max_connections = 10
 [server]
 host = "0.0.0.0"
 port = 8989
+max_request_body_mb = 100   # request-body cap in MiB; default 100
 
 [admin]
 host = "0.0.0.0"
@@ -106,6 +107,8 @@ email = "admin@crabbase.local"
 name = "admin"
 password = "admin123"   # or $ADMIN_PASSWORD to pull from env
 ```
+
+**Large uploads** — `max_request_body_mb` caps every request body, uploads included. Raising it enables multi-GB uploads, but staging uses the OS temp directory and reverse proxies enforce their own limits. Check [Files & uploads → Large uploads](docs/files-and-uploads.md#large-uploads) before changing it.
 
 **Secret values** — the `password` fields (`[database]` and each `[[initial_users]]` entry) treat a value starting with `$` as an environment variable reference. For example:
 
