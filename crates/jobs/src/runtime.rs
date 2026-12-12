@@ -6,7 +6,9 @@ use tracing::{info, warn};
 use crate::{
     handler::{JobContext, JobError},
     handlers::backup::{BackupCreateHandler, BackupPruneHandler},
-    handlers::cleanup::{DbVacuumHandler, LogsCleanupHandler, OtpCleanupHandler},
+    handlers::cleanup::{
+        DbVacuumHandler, JobsCleanupHandler, LogsCleanupHandler, OtpCleanupHandler,
+    },
     registry::Registry,
     repository::JobRepository,
     scheduler::run_scheduler,
@@ -84,6 +86,7 @@ fn build_registry() -> Registry {
         Arc::new(BackupCreateHandler),
         Arc::new(BackupPruneHandler),
         Arc::new(LogsCleanupHandler),
+        Arc::new(JobsCleanupHandler),
         Arc::new(OtpCleanupHandler),
         Arc::new(DbVacuumHandler),
     ])

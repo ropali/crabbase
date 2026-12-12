@@ -18,7 +18,12 @@ _crons ──dispatch──▶ _jobs ──claim──▶ worker (registry) ─�
   runs only the runtime, no HTTP server.
 
 Built-in handlers: `backup.create`, `backups.prune`, `logs.cleanup`,
-`otp.cleanup`, `db.vacuum`.
+`jobs.cleanup`, `otp.cleanup`, `db.vacuum`.
+
+`jobs.cleanup` runs daily at 03:30 UTC with `{"olderThanDays": 30}`. It
+deletes `succeeded`, `failed`, and `cancelled` job rows older than the window,
+including their payload/result JSON. Queued and running jobs are never touched,
+and recent failures stay inspectable. Edit the cron row to change the window.
 
 `otp.cleanup` runs every 15 minutes. Besides expired `_otps` rows it also
 deletes expired `_refresh_tokens`, in batches of 1,000. It only removes expired
@@ -115,6 +120,11 @@ All routes are admin-only (`_superusers`).
 completed backups older than the window **except the newest successful one**.
 Rows are deleted before files. An orphan file is recoverable; a row pointing at
 a missing file is not.
+
+`jobs.cleanup` runs daily at 03:30 UTC with `{"olderThanDays": 30}`. It deletes
+only terminal (`succeeded`/`failed`/`cancelled`) jobs older than the window, so
+the queue table does not accumulate payload and result JSON forever. Recent
+failures remain visible.
 
 For a stricter policy (grandfather-father-son), implement it in SQL over
 `_backups` using `created` buckets and always keep the newest completed backup.

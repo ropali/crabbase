@@ -69,6 +69,54 @@ impl JobHandler for LogsCleanupHandler {
     }
 }
 
+pub struct JobsCleanupHandler;
+
+#[async_trait::async_trait]
+impl JobHandler for JobsCleanupHandler {
+    fn kind(&self) -> &'static str {
+        "jobs.cleanup"
+    }
+
+    async fn run(&self, ctx: &JobContext, job: &Job) -> Result<Value, JobError> {
+        let older_than_days = job
+            .payload
+            .get("olderThanDays")
+            .and_then(Value::as_i64)
+            .unwrap_or(30)
+            .max(1);
+
+        // Only terminal rows are eligible; queued and running work must stay.
+        // Recent rows are kept so failures remain inspectable for a while.
+        let result = sqlx::query(
+            r#"
+            DELETE FROM _jobs
+            WHERE status IN ('succeeded', 'failed', 'cancelled')
+              AND COALESCE(finished, created) < now() - $1 * interval '1 day'
+            "#,
+        )
+        .bind(older_than_days)
+        .execute(&ctx.pool)
+        .await
+        .map_err(|e| JobError::Retryable(e.to_string()))?;
+
+        let deleted = result.rows_affected();
+
+        info!(
+            target: "crabbase_jobs::cleanup",
+            action = "jobs.cleanup",
+            older_than_days = %older_than_days,
+            deleted = %deleted,
+            outcome = "success",
+            "terminal job retention"
+        );
+
+        Ok(json!({
+            "olderThanDays": older_than_days,
+            "deleted": deleted,
+        }))
+    }
+}
+
 pub struct OtpCleanupHandler;
 
 /// Rows removed per statement. Keeps the deletes short so they never hold a

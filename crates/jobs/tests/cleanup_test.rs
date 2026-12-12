@@ -1,5 +1,5 @@
 use chrono::Utc;
-use crabbase_jobs::handlers::cleanup::OtpCleanupHandler;
+use crabbase_jobs::handlers::cleanup::{JobsCleanupHandler, OtpCleanupHandler};
 use crabbase_jobs::{DatabaseParts, Job, JobContext, JobHandler};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -158,4 +158,56 @@ async fn otp_cleanup_purges_expired_rows_and_keeps_valid_tokens() {
         ],
         "an expired ancestor must not cascade into a live token"
     );
+}
+
+#[tokio::test]
+async fn jobs_cleanup_deletes_only_old_terminal_rows() {
+    let pool = test_pool("jobs_cleanup_handler").await;
+
+    sqlx::query(
+        r#"
+        INSERT INTO _jobs
+            (kind, status, payload, created, finished, result, locked_by, locked_until)
+        VALUES
+            ('old.succeeded',  'succeeded', '{}', now() - interval '60 days', now() - interval '59 days', '{"ok":true}', NULL, NULL),
+            ('old.failed',     'failed',    '{}', now() - interval '60 days', now() - interval '59 days', NULL, NULL, NULL),
+            ('recent.failed',  'failed',    '{}', now() - interval '1 day',   now() - interval '1 day',   NULL, NULL, NULL),
+            ('old.running',    'running',   '{}', now() - interval '60 days', NULL, NULL, 'worker', now() + interval '1 hour'),
+            ('new.queued',     'queued',    '{}', now() - interval '60 days', NULL, NULL, NULL, NULL)
+        "#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut job = dummy_job();
+    job.kind = "jobs.cleanup".to_string();
+    job.payload = serde_json::json!({ "olderThanDays": 30 });
+
+    let result = JobsCleanupHandler
+        .run(&job_context(pool.clone()), &job)
+        .await
+        .expect("jobs cleanup handler succeeds");
+
+    assert_eq!(result["deleted"], 2, "only old terminal rows are removed");
+
+    let remaining: Vec<(String,)> = sqlx::query_as("SELECT kind FROM _jobs ORDER BY kind")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        remaining.into_iter().map(|(k,)| k).collect::<Vec<_>>(),
+        vec![
+            "new.queued".to_string(),
+            "old.running".to_string(),
+            "recent.failed".to_string(),
+        ],
+        "queued, running, and recent failures must survive"
+    );
+
+    let cron: i64 = sqlx::query_scalar("SELECT count(*) FROM _crons WHERE name = 'jobs.cleanup'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(cron, 1, "the daily jobs.cleanup cron is seeded");
 }
