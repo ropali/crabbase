@@ -96,8 +96,7 @@ pub async fn log_requests(mut req: Request, next: Next) -> Response {
         .map(|uri| uri.0.path().to_string())
         .unwrap_or_else(|| req.uri().path().to_string());
 
-    // Skip the /logs API path
-    if path.contains("/api/logs") {
+    if is_unaudited_path(&path) {
         return next.run(req).await;
     }
 
@@ -175,6 +174,20 @@ pub async fn log_requests(mut req: Request, next: Next) -> Response {
     }
 
     response
+}
+
+fn is_unaudited_path(path: &str) -> bool {
+    fn is_path_or_child(path: &str, prefix: &str) -> bool {
+        path == prefix
+            || path
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    let path = path.trim_end_matches('/');
+    ["/api/health", "/api/logs", "/api/docs", "/api/openapi.json"]
+        .iter()
+        .any(|prefix| is_path_or_child(path, prefix))
 }
 
 fn action_for(method: &Method, route: &str) -> String {
@@ -340,6 +353,34 @@ mod tests {
         );
         assert_eq!(action_for(&Method::POST, "/api/crons/{id}/run"), "cron.run");
         assert_eq!(action_for(&Method::POST, "/api/files/token"), "file.token");
+    }
+
+    #[test]
+    fn internal_paths_are_not_audited() {
+        for path in [
+            "/api/health",
+            "/api/health/",
+            "/api/logs",
+            "/api/logs/stats",
+            "/api/docs",
+            "/api/docs/",
+            "/api/openapi.json",
+        ] {
+            assert!(is_unaudited_path(path), "{path} should be skipped");
+        }
+    }
+
+    #[test]
+    fn similarly_named_routes_are_still_audited() {
+        for path in [
+            "/api/healthcheck",
+            "/api/logsarchive",
+            "/api/docs-archive",
+            "/api/openapi.json.bak",
+            "/api/collections/posts/records",
+        ] {
+            assert!(!is_unaudited_path(path), "{path} should be audited");
+        }
     }
 
     #[test]

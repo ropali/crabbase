@@ -214,7 +214,12 @@ layout — or, better, move the logs to their own schema.
 ## What gets recorded
 
 Every request to the `/api` surface emits exactly one event after the handler
-returns, but it is only persisted if it passes `min_level`:
+returns, except operational endpoints that would otherwise generate pure noise:
+`/api/health`, `/api/logs*`, `/api/docs`, and `/api/openapi.json`. Those are
+still served normally, just not audited. For the same reason, CORS `OPTIONS`
+preflights are not audited either.
+
+The event is only persisted if it passes `min_level`:
 
 | Response | Event level | Stored at default `warn`? |
 |---|---|---|
