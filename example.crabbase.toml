@@ -27,6 +27,14 @@ port = 9898
 # Allows all - for production exact urls e.x  cors_origins = ["https://app.example.com", "http://localhost:3000"]
 cors_origins = ["*"]
 
+# JSON file logging is opt-in. Leave it disabled in containers and let stdout
+# be collected; when enabled, logs rotate daily and only the newest
+# `max_files` files are kept, so the disk cannot fill up forever.
+[logging.file]
+enabled = false
+dir = "logs"
+max_files = 7
+
 # Database audit logger (writes tracing events to the `_logs` table in the
 # background). Opt-in: disabled unless `enabled = true`.
 # Only events at `min_level` and above are persisted; console/file logging

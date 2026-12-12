@@ -1,6 +1,6 @@
 use tracing::Level;
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_appender::rolling;
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::{
     EnvFilter, Layer, fmt, fmt::format::FmtSpan, layer::SubscriberExt, util::SubscriberInitExt,
 };
@@ -14,6 +14,13 @@ use super::writer::{PgLogWriter, WriterConfig};
 pub struct LoggingGuards {
     pub file: Option<WorkerGuard>,
     pub writer: Option<PgLogWriter>,
+}
+
+/// Opt-in JSON file output. Containers should normally collect stdout instead.
+pub struct FileLogSetup {
+    pub dir: std::path::PathBuf,
+    /// Newest daily files to keep; older ones are deleted on rotation.
+    pub max_files: usize,
 }
 
 /// Everything the database logger needs from the application config.
@@ -30,7 +37,7 @@ pub struct PgLogSetup {
     pub min_level: String,
 }
 
-pub fn init_logging(pg: Option<PgLogSetup>) -> LoggingGuards {
+pub fn init_logging(pg: Option<PgLogSetup>, file: Option<FileLogSetup>) -> LoggingGuards {
     let (pg_handle, pg_writer, pg_min_level) = match pg {
         Some(setup) => {
             let min_level = setup.min_level.clone();
@@ -40,9 +47,6 @@ pub fn init_logging(pg: Option<PgLogSetup>) -> LoggingGuards {
         }
         None => (None, None, String::new()),
     };
-
-    let (file_writer, file_guard) =
-        tracing_appender::non_blocking(rolling::daily("logs", "app.log"));
 
     // Layer 1: Pretty console output (human-readable)
     let console_filter = std::env::var("RUST_LOG")
@@ -57,17 +61,42 @@ pub fn init_logging(pg: Option<PgLogSetup>) -> LoggingGuards {
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
         .with_filter(console_filter);
 
-    // Layer 2: JSON file output (machine-readable, for aggregators)
-    let file_filter = std::env::var("RUST_LOG_FILE")
-        .ok()
-        .map(EnvFilter::new)
-        .unwrap_or_else(|| EnvFilter::new("info"));
+    // Layer 2: JSON file output, only when explicitly enabled. Daily rotation
+    // with a hard cap keeps a long-running deployment from filling the disk.
+    let (file_layer, file_guard) = if let Some(setup) = file {
+        let appender = RollingFileAppender::builder()
+            .rotation(Rotation::DAILY)
+            .filename_prefix("app.log")
+            .max_log_files(setup.max_files)
+            .build(&setup.dir);
 
-    let file_layer = fmt::layer()
-        .json()
-        .with_writer(file_writer)
-        .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
-        .with_filter(file_filter);
+        match appender {
+            Ok(appender) => {
+                let (file_writer, guard) = tracing_appender::non_blocking(appender);
+                let file_filter = std::env::var("RUST_LOG_FILE")
+                    .ok()
+                    .map(EnvFilter::new)
+                    .unwrap_or_else(|| EnvFilter::new("info"));
+
+                let layer = fmt::layer()
+                    .json()
+                    .with_writer(file_writer)
+                    .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
+                    .with_filter(file_filter);
+
+                (Some(layer), Some(guard))
+            }
+            Err(e) => {
+                eprintln!(
+                    "file logging disabled: cannot open {}: {e}",
+                    setup.dir.display()
+                );
+                (None, None)
+            }
+        }
+    } else {
+        (None, None)
+    };
 
     // Layer 3: audit events into Postgres via the background writer.
     let pg_layer = pg_handle.map(|handle| {
@@ -86,7 +115,7 @@ pub fn init_logging(pg: Option<PgLogSetup>) -> LoggingGuards {
     }
 
     LoggingGuards {
-        file: Some(file_guard),
+        file: file_guard,
         writer: pg_writer,
     }
 }

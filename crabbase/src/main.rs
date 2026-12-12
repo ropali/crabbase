@@ -82,7 +82,7 @@ async fn startup_logging(cfg: &Config) -> LoggingGuards {
         std::process::exit(1);
     }
 
-    init_logging(pg_setup(cfg))
+    init_logging(pg_setup(cfg), cfg.logging.file.to_setup())
 }
 
 async fn start_runtime(cfg: &Config, pool: &PgPool) -> crabbase_jobs::JobRuntime {

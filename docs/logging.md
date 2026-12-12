@@ -1,7 +1,8 @@
-# Database logging
+# Logging
 
-Crabbase can persist its `tracing` events to Postgres. Console and JSON-file
-logging always run; the database layer is opt-in via `[logging.database]`.
+Crabbase emits `tracing` events to stdout and can additionally write JSON files
+and/or persist audit rows to Postgres. Console logging always runs; file logging
+is opt-in via `[logging.file]` and database logging via `[logging.database]`.
 
 Events are handed to a background writer (bounded queue, batched `INSERT …
 UNNEST`, one dedicated pool) so a slow or unavailable log database never blocks
@@ -10,6 +11,41 @@ stalling the process.
 
 The table is `_logs`; the admin activity page's columns (`severity`, `action`,
 `actor_id`, `target_collection`, …) are all populated from event fields.
+
+## Console and file output
+
+Console logs go to stdout, filtered by `RUST_LOG` (default `info`). This is the
+right choice for containers: the platform collects stdout and handles retention
+and shipping. No app-managed file is created unless you ask for one.
+
+JSON file logging is **off by default**. Enable it on a host where you prefer
+files, or when a local file shipper already reads them:
+
+```toml
+[logging.file]
+enabled = true
+dir = "logs"        # relative to the working directory, or absolute
+max_files = 7       # keep the newest 7 daily files; older ones are deleted
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Turn the JSON file layer on |
+| `dir` | `logs` | Directory for `app.log.YYYY-MM-DD` files |
+| `max_files` | `7` | Daily files retained; must be greater than 0 |
+
+Files rotate daily in UTC. `max_files` is enforced by `tracing-appender` at each
+rotation: older files are removed, so a long-running deployment cannot fill the
+disk with logs. If the directory cannot be created, Crabbase keeps running with
+console logging only and prints a warning to stderr.
+
+`RUST_LOG_FILE` controls the file layer's verbosity independently of
+`RUST_LOG`; it has no effect when `[logging.file].enabled` is false.
+
+**Container recommendation:** leave file logging disabled, write logs to stdout,
+and let the container runtime or a log collector apply retention. If you enable
+it anyway, mount `dir` on a volume with rotation managed by `max_files`, and
+remember that container-local files disappear with the container.
 
 ## Where the logs live
 

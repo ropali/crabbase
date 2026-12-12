@@ -103,7 +103,7 @@ Both commands run migrations and create any missing `initial_users` superusers b
 
 ### What happens on boot
 
-1. Logging initializes — pretty console logs filtered by `RUST_LOG`, plus daily-rotating JSON logs written to `logs/app.log`.
+1. Logging initializes — pretty console logs filtered by `RUST_LOG`; JSON file logs are opt-in via `[logging.file]` (disabled by default, capped at 7 daily files when enabled).
 2. The TOML config is loaded.
 3. A connection pool is created and connectivity is verified (`SELECT 1`) with a helpful error if Postgres is unreachable.
 4. Embedded SQL migrations run automatically — no external migration step needed.

@@ -1,6 +1,7 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crabbase_core::logging::FileLogSetup;
 use crabbase_core::logging::PgLogSetup;
 use crabbase_core::logging::WriterConfig;
 use crabbase_core::utils::string_utils::is_valid_ident;
@@ -167,9 +168,47 @@ pub struct InitialUser {
     pub password: String,
 }
 
+/// Opt-in JSON file logging. Off by default so container deployments use
+/// stdout; when enabled, old daily files are deleted automatically.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct FileLoggingSection {
+    pub enabled: bool,
+    pub dir: PathBuf,
+    /// Newest daily files to keep. Older files are removed on rotation.
+    pub max_files: usize,
+}
+
+impl Default for FileLoggingSection {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            dir: PathBuf::from("logs"),
+            max_files: 7,
+        }
+    }
+}
+
+impl FileLoggingSection {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.enabled && self.max_files == 0 {
+            return Err("logging.file.max_files must be greater than 0".into());
+        }
+        Ok(())
+    }
+
+    pub fn to_setup(&self) -> Option<FileLogSetup> {
+        self.enabled.then(|| FileLogSetup {
+            dir: self.dir.clone(),
+            max_files: self.max_files,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct LoggingSection {
+    pub file: FileLoggingSection,
     pub database: Option<LoggingDatabaseSection>,
 }
 
@@ -316,6 +355,10 @@ impl Config {
         }
 
         let logging = file_cfg.logging.unwrap_or_default();
+        logging
+            .file
+            .validate()
+            .map_err(|e| format!("Invalid configuration: {e}"))?;
 
         let cors_origins = parse_cors_origins(&server.cors_origins)
             .map_err(|e| format!("Invalid configuration: {e}"))?;
@@ -357,7 +400,33 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, FileConfig, parse_cors_origins};
+    use super::{Config, FileConfig, FileLoggingSection, parse_cors_origins};
+
+    #[test]
+    fn file_logging_defaults_to_disabled_with_bounded_retention() {
+        let cfg: FileLoggingSection = toml::from_str("").unwrap();
+        assert!(!cfg.enabled);
+        assert_eq!(cfg.dir, std::path::PathBuf::from("logs"));
+        assert_eq!(cfg.max_files, 7);
+        assert!(cfg.to_setup().is_none());
+    }
+
+    #[test]
+    fn file_logging_enabled_keeps_bounded_files() {
+        let cfg: FileLoggingSection =
+            toml::from_str("enabled = true\ndir = \"/var/log/crabbase\"\nmax_files = 14").unwrap();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.max_files, 14);
+        let setup = cfg.to_setup().unwrap();
+        assert_eq!(setup.max_files, 14);
+        assert_eq!(setup.dir, std::path::PathBuf::from("/var/log/crabbase"));
+    }
+
+    #[test]
+    fn file_logging_rejects_zero_retention_when_enabled() {
+        let cfg: FileLoggingSection = toml::from_str("enabled = true\nmax_files = 0").unwrap();
+        assert!(cfg.validate().is_err());
+    }
 
     const BASE_CONFIG: &str = r#"
 [database]
