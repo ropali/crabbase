@@ -636,34 +636,74 @@ impl RecordsRepository {
         let page = params.page.unwrap_or(1);
         let per_page = params.per_page.unwrap_or(20).clamp(1, 100);
 
-        let fields: HashSet<&str> = params
+        let col = CollectionRepository::new(self.db.clone())
+            .get_by_name(collection)
+            .await?;
+
+        // Projection and sort are client input, so they must be checked
+        // against the real schema. Otherwise a typo reaches Postgres and the
+        // resulting "column does not exist" is reported as a 500.
+        let allowed_fields: HashSet<&str> = ["id", "created", "updated"]
+            .into_iter()
+            .chain(col.fields.iter().map(|f| f.name.as_str()))
+            .collect();
+
+        let mut sql_columns: Vec<&str> = params
             .fields
             .as_deref()
             .map(|f| {
                 f.split(',')
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
-                    .collect::<HashSet<&str>>()
+                    .collect::<Vec<&str>>()
             })
             .unwrap_or_default();
+        sql_columns.sort_unstable();
+        sql_columns.dedup();
 
-        let mut sql_columns: Vec<&str> = fields.into_iter().collect();
+        if let Some(unknown) = sql_columns
+            .iter()
+            .find(|field| !allowed_fields.contains(**field))
+        {
+            return Err(RepositoryError::Validation {
+                message: format!("unknown field '{unknown}' in ?fields"),
+                field: Some("fields".to_string()),
+            });
+        }
 
-        let (order, key) = params
+        let (order_dir, sort_key) = match params
             .sort
             .as_deref()
+            .map(str::trim)
             .filter(|word| !word.is_empty())
-            .map(|word| {
-                let mut chars = word.chars();
-                let first = chars.next().unwrap_or_default().to_string();
-                let rest = chars.as_str().to_string();
-                (first, rest)
-            })
-            .unwrap_or_else(|| ("".to_string(), "".to_string()));
+        {
+            Some(word) => {
+                let (descending, key) = if let Some(rest) = word.strip_prefix('-') {
+                    (true, rest.trim())
+                } else if let Some(rest) = word.strip_prefix('+') {
+                    (false, rest.trim())
+                } else {
+                    (false, word)
+                };
 
-        let col = CollectionRepository::new(self.db.clone())
-            .get_by_name(collection)
-            .await?;
+                if key.is_empty() {
+                    return Err(RepositoryError::Validation {
+                        message: "?sort must name a field, optionally prefixed with - or +"
+                            .to_string(),
+                        field: Some("sort".to_string()),
+                    });
+                }
+                if !allowed_fields.contains(key) {
+                    return Err(RepositoryError::Validation {
+                        message: format!("unknown field '{key}' in ?sort"),
+                        field: Some("sort".to_string()),
+                    });
+                }
+
+                (if descending { "DESC" } else { "ASC" }, key)
+            }
+            None => ("", ""),
+        };
 
         let client_filter = params.filter.as_deref().filter(|s| !s.is_empty());
 
@@ -685,8 +725,14 @@ impl RecordsRepository {
         };
 
         let select_sql_fields = if !sql_columns.is_empty() {
-            sql_columns.sort();
-            sql_columns
+            // System columns are always fetched: Record::from_row needs them
+            // for the envelope (id/created/updated), while projection only
+            // controls which user fields land in `data`.
+            let mut selected: HashSet<&str> = ["id", "created", "updated"].into_iter().collect();
+            selected.extend(sql_columns.iter().copied());
+            let mut selected: Vec<&str> = selected.into_iter().collect();
+            selected.sort_unstable();
+            selected
                 .iter()
                 .map(|f| quote_ident(f))
                 .collect::<Vec<String>>()
@@ -732,10 +778,12 @@ impl RecordsRepository {
             bindings = compiler.bindings;
         }
 
-        if !order.is_empty() && !key.is_empty() {
-            let order_dir = if order == "-" { "DESC" } else { "ASC" };
-
-            base_query.push_str(&format!(" ORDER BY {} {}", quote_ident(&key), order_dir));
+        if !order_dir.is_empty() {
+            base_query.push_str(&format!(
+                " ORDER BY {} {}",
+                quote_ident(sort_key),
+                order_dir
+            ));
         }
 
         let limit_idx = bindings.len() + 1;

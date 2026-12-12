@@ -410,6 +410,59 @@ async fn test_sort_parameter_orders_results() {
     assert_eq!(items[2]["data"]["title"], "Post A");
 }
 
+#[tokio::test]
+async fn test_sort_ascending_and_list_param_validation() {
+    let (app, token) = setup().await;
+    setup_posts(&app, &token).await;
+
+    create_record_api(&app, "posts", json!({ "title": "Post A", "views": 10 })).await;
+    create_record_api(&app, "posts", json!({ "title": "Post B", "views": 300 })).await;
+    create_record_api(&app, "posts", json!({ "title": "Post C", "views": 50 })).await;
+
+    // Plain field name means ascending; only a leading '-' flips direction.
+    let res = app.get("/api/collections/posts/records?sort=views").await;
+    let body = expect(res, StatusCode::OK).await;
+    let titles: Vec<&str> = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|item| item["data"]["title"].as_str().expect("title"))
+        .collect();
+    assert_eq!(titles, vec!["Post A", "Post C", "Post B"]);
+
+    // Unknown sort field is client input, not a server error.
+    let res = app
+        .get("/api/collections/posts/records?sort=nope")
+        .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(res).await;
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert_eq!(body["details"]["field"], "sort");
+    assert!(body["message"].as_str().is_some_and(|m| m.contains("nope")));
+
+    // Unknown projection field is rejected before it reaches Postgres.
+    let res = app
+        .get("/api/collections/posts/records?fields=title,nope")
+        .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let body = body_json(res).await;
+    assert_eq!(body["code"], "VALIDATION_ERROR");
+    assert_eq!(body["details"]["field"], "fields");
+    assert!(body["message"].as_str().is_some_and(|m| m.contains("nope")));
+
+    // Valid projection still includes the record envelope, but only the
+    // requested user field in `data`.
+    let res = app
+        .get("/api/collections/posts/records?fields=title")
+        .await;
+    let body = expect(res, StatusCode::OK).await;
+    let item = &body["items"][0];
+    assert!(item["id"].as_str().is_some());
+    assert!(item["created"].as_str().is_some());
+    assert!(item["data"].get("title").is_some());
+    assert!(item["data"].get("views").is_none());
+}
+
 /// When a record contains a relation column pointing to another collection,
 /// `?expand=author` must populate the target record in `record.expand.author`.
 ///
