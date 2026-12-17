@@ -1,0 +1,28 @@
+name: Notify website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "README.md"
+      - "openapi.json"
+      - "example.crabbase.toml"
+      - ".github/workflows/notify-website.yml"
+  workflow_dispatch:
+
+# The dispatch token belongs to crabbase-website; the job does not need any
+# permission on this repository.
+permissions: {}
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger crabbase-website build
+        uses: peter-evans/repository-dispatch@v4
+        with:
+          token: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+          repository: ropali/crabbase-website
+          event-type: crabbase-docs-updated
+          client-payload: '{"sha":"${{ github.sha }}","ref":"${{ github.ref_name }}"}'
