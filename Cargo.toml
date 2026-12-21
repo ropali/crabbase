@@ -22,7 +22,7 @@ sqlx = { version = "0.8.6", features = [
   "migrate",
   "chrono",
   "uuid",
-  "json"
+  "json",
 ] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
@@ -46,6 +46,7 @@ crabbase_api = { path = "crates/api" }
 crabbase_auth = { path = "crates/auth" }
 crabbase_files = { path = "crates/files" }
 crabbase_jobs = { path = "crates/jobs" }
+crabbase_realtime = { path = "crates/realtime" }
 
 [workspace.lints.rust]
 dead_code = "allow"
