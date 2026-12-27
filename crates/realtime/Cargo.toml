@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 crabbase_core = { workspace = true }
 crabbase_db = { workspace = true }
+crabbase_auth = { workspace = true }
 
 axum = { workspace = true }
 tokio = { workspace = true }
@@ -18,6 +19,8 @@ sqlx = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 rand = { workspace = true }       # used by reader jitter (rand 0.9 API)
+serde_urlencoded = { workspace = true }
+uuid = { workspace = true }
 
 [lints]
 workspace = true

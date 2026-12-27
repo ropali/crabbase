@@ -939,6 +939,9 @@ async fn test_files_api_download_public_delete_admin_only() {
         db: app.db.pool.clone(),
         logs: None,
         max_request_body_bytes: crabbase_api::MAX_REQUEST_BODY_BYTES,
+        hub: crabbase_realtime::hub::Hub::new(Default::default()),
+        realtime: crabbase_realtime::outbox::RealtimeSink::disabled(),
+        realtime_config: Default::default(),
     };
     let upload_result = state
         .file_service()

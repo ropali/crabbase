@@ -29,6 +29,7 @@ pub struct FileConfig {
     pub admin: Option<AdminSection>,
     pub initial_users: Option<Vec<InitialUser>>,
     pub logging: Option<LoggingSection>,
+    pub realtime: Option<RealtimeSection>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -309,6 +310,62 @@ impl LoggingDatabaseSection {
     }
 }
 
+/// Realtime / SSE settings. Defaults match `crabbase_realtime::RealtimeConfig`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RealtimeSection {
+    pub enabled: bool,
+    pub max_connections: usize,
+    pub broadcast_capacity: usize,
+    pub max_queue_depth: usize,
+    pub heartbeat_secs: u64,
+    pub retention_days: u32,
+}
+
+impl Default for RealtimeSection {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_connections: 10_000,
+            broadcast_capacity: 1024,
+            max_queue_depth: 256,
+            heartbeat_secs: 15,
+            retention_days: 3,
+        }
+    }
+}
+
+impl RealtimeSection {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.max_connections == 0 {
+            return Err("realtime.max_connections must be greater than 0".into());
+        }
+        if self.broadcast_capacity == 0 {
+            return Err("realtime.broadcast_capacity must be greater than 0".into());
+        }
+        if self.max_queue_depth == 0 {
+            return Err("realtime.max_queue_depth must be greater than 0".into());
+        }
+        if self.heartbeat_secs == 0 {
+            return Err("realtime.heartbeat_secs must be greater than 0".into());
+        }
+        if self.retention_days == 0 {
+            return Err("realtime.retention_days must be greater than 0".into());
+        }
+        Ok(())
+    }
+
+    pub fn to_realtime_config(&self) -> crabbase_realtime::RealtimeConfig {
+        crabbase_realtime::RealtimeConfig {
+            heartbeat_secs: self.heartbeat_secs,
+            max_queue_depth: self.max_queue_depth,
+            max_connections: self.max_connections,
+            broadcast_capacity: self.broadcast_capacity,
+            retention_days: self.retention_days,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
@@ -323,6 +380,7 @@ pub struct Config {
     /// Allowed browser origins for CORS. Empty means any origin.
     pub cors_origins: Vec<String>,
     pub logging: LoggingSection,
+    pub realtime: RealtimeSection,
 }
 
 impl Config {
@@ -360,6 +418,11 @@ impl Config {
             .validate()
             .map_err(|e| format!("Invalid configuration: {e}"))?;
 
+        let realtime = file_cfg.realtime.unwrap_or_default();
+        realtime
+            .validate()
+            .map_err(|e| format!("Invalid configuration: {e}"))?;
+
         let cors_origins = parse_cors_origins(&server.cors_origins)
             .map_err(|e| format!("Invalid configuration: {e}"))?;
 
@@ -392,6 +455,7 @@ impl Config {
             initial_users: file_cfg.initial_users,
             cors_origins,
             logging,
+            realtime,
         };
 
         Ok(cfg)

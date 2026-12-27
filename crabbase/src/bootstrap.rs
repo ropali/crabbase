@@ -35,8 +35,10 @@ pub async fn bootstrap(config: &Config) -> Result<PgPool, AppError> {
     // Run migrations
     run_migrations(&db_pool).await?;
 
-    // setup superuser
+    // Create today's outbox partition before any write can land.
+    ensure_partitions(&db_pool).await?;
 
+    // setup superuser
     if let Some(intial_users) = &config.initial_users {
         setup_superuser(&db_pool, intial_users)
             .await
@@ -47,6 +49,14 @@ pub async fn bootstrap(config: &Config) -> Result<PgPool, AppError> {
     print_startup_info(config);
 
     Ok(db_pool)
+}
+
+// Create today's outbox partition. Idempotent. Delegates to the realtime
+// crate so the scheduled maintenance job shares the exact same SQL.
+pub(crate) async fn ensure_partitions(pool: &PgPool) -> Result<(), AppError> {
+    crabbase_realtime::maintenance::ensure_partitions(pool)
+        .await
+        .map_err(|e| AppError::Database(e.to_string()))
 }
 
 /// Migrate the audit-log target. Called BEFORE `init_logging` so the DDL

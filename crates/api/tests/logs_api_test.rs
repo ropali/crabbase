@@ -112,6 +112,9 @@ async fn logs_api_lists_filters_and_aggregates() {
         db: app.db.pool.clone(),
         logs: Some(pool.clone()),
         max_request_body_bytes: crabbase_api::MAX_REQUEST_BODY_BYTES,
+        hub: crabbase_realtime::hub::Hub::new(Default::default()),
+        realtime: crabbase_realtime::outbox::RealtimeSink::disabled(),
+        realtime_config: Default::default(),
     });
 
     // Unauthenticated access is rejected before the log target is touched.

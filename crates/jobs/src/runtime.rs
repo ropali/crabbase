@@ -9,6 +9,7 @@ use crate::{
     handlers::cleanup::{
         DbVacuumHandler, JobsCleanupHandler, LogsCleanupHandler, OtpCleanupHandler,
     },
+    handlers::realtime::RealtimeMaintenanceHandler,
     registry::Registry,
     repository::JobRepository,
     scheduler::run_scheduler,
@@ -23,7 +24,11 @@ pub struct JobRuntime {
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
-pub async fn start(pool: sqlx::PgPool, database: DatabaseParts) -> Result<JobRuntime, JobError> {
+pub async fn start(
+    pool: sqlx::PgPool,
+    database: DatabaseParts,
+    realtime_retention_days: u32,
+) -> Result<JobRuntime, JobError> {
     let cancel = CancellationToken::new();
     let mut tasks = Vec::new();
 
@@ -40,6 +45,7 @@ pub async fn start(pool: sqlx::PgPool, database: DatabaseParts) -> Result<JobRun
     let ctx = JobContext {
         pool: pool.clone(),
         database,
+        realtime_retention_days,
     };
 
     let registry = Arc::new(build_registry());
@@ -89,6 +95,7 @@ fn build_registry() -> Registry {
         Arc::new(JobsCleanupHandler),
         Arc::new(OtpCleanupHandler),
         Arc::new(DbVacuumHandler),
+        Arc::new(RealtimeMaintenanceHandler),
     ])
 }
 

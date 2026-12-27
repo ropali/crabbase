@@ -1,14 +1,15 @@
 use axum::{
     Router,
     body::Body,
-    http::{HeaderValue, Method, StatusCode, Uri, header},
+    http::{HeaderName, HeaderValue, Method, StatusCode, Uri, header},
     response::{IntoResponse, Redirect, Response},
 };
 use crabbase_api::{get_app_routes, state::AppState};
 use rust_embed::RustEmbed;
 use sqlx::{Pool, Postgres};
-use std::{future::IntoFuture, net::SocketAddr, time::Duration};
+use std::{future::IntoFuture, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 use tower_http::{
     cors::{Any, CorsLayer},
     trace::TraceLayer,
@@ -141,7 +142,13 @@ fn cors_layer(config: &Config) -> CorsLayer {
     CorsLayer::new()
         .allow_origin(origins)
         .allow_methods(CORS_METHODS)
-        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE, header::ACCEPT])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::CACHE_CONTROL,
+            HeaderName::from_static("last-event-id"),
+        ])
         .max_age(Duration::from_secs(600))
 }
 
@@ -191,6 +198,35 @@ async fn serve_with_shutdown(listener: TcpListener, app: Router) -> std::io::Res
     }
 }
 
+/// Realtime background tasks and the handles the API state needs.
+struct RealtimeRuntime {
+    hub: Arc<crabbase_realtime::hub::Hub>,
+    sink: crabbase_realtime::outbox::RealtimeSink,
+    config: crabbase_realtime::RealtimeConfig,
+    shutdown: CancellationToken,
+}
+
+fn start_realtime(config: &Config, db_pool: &Pool<Postgres>) -> RealtimeRuntime {
+    let realtime_config = config.realtime.to_realtime_config();
+    let hub = crabbase_realtime::hub::Hub::new(realtime_config.hub_config());
+    let sink = crabbase_realtime::outbox::RealtimeSink::new(config.realtime.enabled);
+    let shutdown = CancellationToken::new();
+
+    let reader = crabbase_realtime::reader::CdcReader::new(
+        db_pool.clone(),
+        hub.event_sender(),
+        Default::default(),
+    );
+    tokio::spawn(reader.run(shutdown.clone()));
+
+    RealtimeRuntime {
+        hub,
+        sink,
+        config: realtime_config,
+        shutdown,
+    }
+}
+
 pub async fn run_server(
     config: &Config,
     db_pool: Pool<Postgres>,
@@ -199,10 +235,16 @@ pub async fn run_server(
     info!("Starting API server on http://{}/api", display_addr);
     info!("To access Admin Dashboard, run: cargo run -- admin (or make admin)");
 
+    let listener = TcpListener::bind(&config.server_bind_addr).await?;
+
+    let realtime = start_realtime(config, &db_pool);
     let app_state = AppState {
         db: db_pool,
         logs: logs_pool(config),
         max_request_body_bytes: config.max_request_body_bytes,
+        hub: realtime.hub,
+        realtime: realtime.sink,
+        realtime_config: realtime.config,
     };
 
     let cors = cors_layer(config);
@@ -211,8 +253,9 @@ pub async fn run_server(
         info_span!("http_request", method = %req.method(), path = %req.uri().path())
     }));
 
-    let listener = TcpListener::bind(&config.server_bind_addr).await?;
-    serve_with_shutdown(listener, api).await?;
+    let result = serve_with_shutdown(listener, api).await;
+    realtime.shutdown.cancel();
+    result?;
 
     Ok(())
 }
@@ -225,10 +268,16 @@ pub async fn run_admin(
     info!("Starting Admin dashboard on http://{}/", display_addr);
     info!("API endpoints available at http://{}/api", display_addr);
 
+    let listener = TcpListener::bind(&config.admin_bind_addr).await?;
+
+    let realtime = start_realtime(config, &db_pool);
     let app_state = AppState {
         db: db_pool,
         logs: logs_pool(config),
         max_request_body_bytes: config.max_request_body_bytes,
+        hub: realtime.hub,
+        realtime: realtime.sink,
+        realtime_config: realtime.config,
     };
     let api = get_app_routes(app_state)
         .layer(cors_layer(config))
@@ -248,8 +297,9 @@ pub async fn run_admin(
         .merge(api)
         .fallback(static_handler);
 
-    let listener = TcpListener::bind(&config.admin_bind_addr).await?;
-    serve_with_shutdown(listener, app).await?;
+    let result = serve_with_shutdown(listener, app).await;
+    realtime.shutdown.cancel();
+    result?;
 
     Ok(())
 }

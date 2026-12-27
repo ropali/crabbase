@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use crabbase_auth::{
     repositories::{auth::AuthRepository, otp::OtpRepository},
     service::AuthService,
 };
 use crabbase_files::service::FileUploadService;
+use crabbase_realtime::{RealtimeConfig, hub, outbox};
 use sqlx::{Pool, Postgres};
 
 use crabbase_db::repositories::{
@@ -20,15 +23,20 @@ pub struct AppState {
     /// Maximum accepted request body in bytes. Enforced by the API router and
     /// echoed in the 413 message for oversized uploads.
     pub max_request_body_bytes: usize,
+
+    pub hub: Arc<hub::Hub>,
+    pub realtime: outbox::RealtimeSink,
+    pub realtime_config: RealtimeConfig,
 }
 
 impl AppState {
     pub fn collection_repo(&self) -> CollectionRepository {
-        CollectionRepository::new(self.db.clone())
+        CollectionRepository::new(self.db.clone()).with_realtime(self.realtime.clone())
     }
 
     pub fn records_repo(&self) -> RecordsRepository {
         RecordsRepository::new(self.db.clone())
+            .with_realtime(self.realtime.clone())
             .with_file_deleter(std::sync::Arc::new(self.file_service()))
     }
 

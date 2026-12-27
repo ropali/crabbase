@@ -126,6 +126,9 @@ impl TestApp {
             db: db.pool.clone(),
             logs: None,
             max_request_body_bytes,
+            hub: crabbase_realtime::hub::Hub::new(Default::default()),
+            realtime: crabbase_realtime::outbox::RealtimeSink::disabled(),
+            realtime_config: Default::default(),
         };
         let router = get_app_routes(state);
         Self { router, db }
