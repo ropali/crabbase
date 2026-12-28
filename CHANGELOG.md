@@ -209,3 +209,4 @@ based on [Keep a Changelog](https://keepachangelog.com/) and this project uses
 - **repo:** Untrack generated admin UI, clean Cargo/clippy warnings, and document jobs/logs OpenAPI endpoints ([1f51de8](https://github.com/ropali/crabbase/commit/1f51de82b468c30b9c55458edf01144bc3afce59))
 - **README:** Update README ([b1fabf4](https://github.com/ropali/crabbase/commit/b1fabf440ef9785acb457076acc10a5c9e59c863))
 - **script:** Add release script ([254dd52](https://github.com/ropali/crabbase/commit/254dd5256294a569ce96e0a69d8293dc07d8d33b))
+- **release:** Automate changelog generation and release notes with git-cliff ([7142d71](https://github.com/ropali/crabbase/commit/7142d7111af0bb36e4b7132cdf1db18e7b5dc8ee))
