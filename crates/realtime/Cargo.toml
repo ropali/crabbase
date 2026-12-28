@@ -4,6 +4,27 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+crabbase_core = { workspace = true }
+crabbase_db = { workspace = true }
+crabbase_auth = { workspace = true }
+
+axum = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true } # already features = ["io", "rt"]
+futures = "0.3"
+async-stream = "0.3"
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+chrono = { workspace = true }
+tracing = { workspace = true }
+rand = { workspace = true }       # used by reader jitter (rand 0.9 API)
+serde_urlencoded = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 
 [lints]
 workspace = true

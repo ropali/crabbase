@@ -9,6 +9,10 @@ use crate::{models::Job, settings::DatabaseParts};
 pub struct JobContext {
     pub pool: PgPool,
     pub database: DatabaseParts,
+    /// `[realtime].retention_days` from the process config. Passed here so
+    /// the scheduled outbox maintenance job honors the same setting the
+    /// server bootstrapped with.
+    pub realtime_retention_days: u32,
 }
 
 #[derive(Debug, thiserror::Error)]

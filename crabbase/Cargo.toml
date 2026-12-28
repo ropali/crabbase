@@ -9,8 +9,10 @@ crabbase_db = { workspace = true }
 crabbase_api = { workspace = true }
 crabbase_auth = { workspace = true }
 crabbase_jobs = { workspace = true }
+crabbase_realtime = { workspace = true }
 
 tokio = { workspace = true }
+tokio-util = { workspace = true }
 axum = { workspace = true }
 tower-http = { workspace = true }
 tracing = { workspace = true }
@@ -19,9 +21,10 @@ clap = { workspace = true }
 uuid = { workspace = true }
 rust-embed = { workspace = true }
 mime_guess = { workspace = true }
-serde = {workspace = true}
+serde = { workspace = true }
 dotenvy = { workspace = true }
 toml = { workspace = true }
+chrono = { workspace = true }
 
 [lints]
 workspace = true

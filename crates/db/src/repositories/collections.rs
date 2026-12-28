@@ -10,6 +10,7 @@ use crabbase_core::{
         Collection, CollectionListResponse, CollectionOptions, Column, CreateCollectionRequest,
         DataTypes, UpdateCollectionRequest,
     },
+    outbox::RealtimeSink,
     rules::{
         compiler::{RulesSqlCompiler, SqlContext},
         parser::{RuleParser, tokenize},
@@ -50,11 +51,20 @@ fn validate_rule(name: &str, rule: &Option<String>) -> Result<(), RepositoryErro
 #[derive(Debug, Clone)]
 pub struct CollectionRepository {
     db: Pool<Postgres>,
+    realtime: RealtimeSink,
 }
 
 impl CollectionRepository {
     pub fn new(db: Pool<Postgres>) -> Self {
-        Self { db }
+        Self {
+            db,
+            realtime: RealtimeSink::disabled(),
+        }
+    }
+
+    pub fn with_realtime(mut self, realtime: RealtimeSink) -> Self {
+        self.realtime = realtime;
+        self
     }
 
     pub async fn exists(&self, name: &str) -> bool {
@@ -469,9 +479,18 @@ impl CollectionRepository {
 
         let quoted_table = quote_ident(&name);
 
-        let sql = format!("DELETE FROM {};", quoted_table);
+        let mut tx = self.db.begin().await?;
+        sqlx::query(&format!("DELETE FROM {};", quoted_table))
+            .execute(&mut *tx)
+            .await?;
 
-        sqlx::query(&sql).execute(&self.db).await?;
+        // Synthetic resync marker instead of one DELETE event per row.
+        if let Err(e) = self.realtime.resync(&mut *tx, &name).await {
+            tx.rollback().await.ok();
+            return Err(e.into());
+        }
+
+        tx.commit().await?;
         Ok(true)
     }
 

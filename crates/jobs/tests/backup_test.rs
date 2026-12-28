@@ -94,6 +94,7 @@ async fn backup_handler_writes_file_and_catalog_row() {
             database: "crabbase".to_string(),
             logs: None,
         },
+        realtime_retention_days: 3,
     };
 
     let backup = BackupRepository::new(pool.clone())

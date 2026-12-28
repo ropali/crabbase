@@ -91,7 +91,13 @@ async fn start_runtime(cfg: &Config, pool: &PgPool) -> crabbase_jobs::JobRuntime
         std::process::exit(1);
     }
 
-    match crabbase_jobs::start(pool.clone(), database_parts(cfg)).await {
+    match crabbase_jobs::start(
+        pool.clone(),
+        database_parts(cfg),
+        cfg.realtime.retention_days,
+    )
+    .await
+    {
         Ok(runtime) => runtime,
         Err(e) => {
             eprintln!("Failed to start job runtime: {e}");

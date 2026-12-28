@@ -1,5 +1,6 @@
 use chrono::Utc;
 use crabbase_jobs::handlers::cleanup::{JobsCleanupHandler, OtpCleanupHandler};
+use crabbase_jobs::handlers::realtime::RealtimeMaintenanceHandler;
 use crabbase_jobs::{DatabaseParts, Job, JobContext, JobHandler};
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgPool, postgres::PgConnectOptions};
@@ -51,6 +52,7 @@ fn job_context(pool: PgPool) -> JobContext {
             database: "crabbase".to_string(),
             logs: None,
         },
+        realtime_retention_days: 3,
     }
 }
 
@@ -210,4 +212,64 @@ async fn jobs_cleanup_deletes_only_old_terminal_rows() {
         .await
         .unwrap();
     assert_eq!(cron, 1, "the daily jobs.cleanup cron is seeded");
+}
+
+#[tokio::test]
+async fn realtime_maintenance_creates_today_partition_and_drops_expired() {
+    let pool = test_pool("cleanup_realtime_maintenance").await;
+
+    sqlx::query(
+        "CREATE TABLE IF NOT EXISTS _crabbase_outbox_20200101
+         PARTITION OF _crabbase_outbox
+         FOR VALUES FROM ('2020-01-01') TO ('2020-01-02')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut job = dummy_job();
+    job.kind = "realtime.maintenance".to_string();
+
+    let result = RealtimeMaintenanceHandler
+        .run(&job_context(pool.clone()), &job)
+        .await
+        .expect("realtime maintenance handler succeeds");
+
+    assert!(
+        result["partitionsDropped"].as_i64().unwrap_or(0) >= 1,
+        "expired partition should be dropped: {result}"
+    );
+
+    let old_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = current_schema() AND c.relname = '_crabbase_outbox_20200101'
+        )",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(!old_exists, "expired partition must be gone");
+
+    let today = chrono::Utc::now().date_naive().format("%Y%m%d").to_string();
+    let today_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = current_schema() AND c.relname = $1
+        )",
+    )
+    .bind(format!("_crabbase_outbox_{today}"))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(today_exists, "today's partition must be created");
+
+    let cron: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM _crons WHERE name = 'realtime.maintenance'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(cron, 1, "the hourly realtime.maintenance cron is seeded");
 }

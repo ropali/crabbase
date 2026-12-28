@@ -6,6 +6,7 @@ use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::middleware::from_fn;
 use axum::{Json, Router, response::Html, routing::get};
+use crabbase_realtime::RealtimeState;
 use serde_json::{Value, json};
 use state::AppState;
 
@@ -22,6 +23,13 @@ const SWAGGER_HTML: &str = include_str!("routes/swagger.html");
 pub fn get_app_routes(state: AppState) -> Router {
     let max_request_body_bytes = state.max_request_body_bytes;
     let collections_router = routes::collections::get_routes(state.clone());
+
+    let realtime_state = RealtimeState {
+        db: state.db.clone(),
+        hub: state.hub.clone(),
+        config: state.realtime_config.clone(),
+    };
+
     let mut api = Router::new()
         .nest("/collections", collections_router.clone())
         .nest("/collection", collections_router)
@@ -44,7 +52,9 @@ pub fn get_app_routes(state: AppState) -> Router {
             .route("/openapi.json", get(openapi_json))
     }
 
-    Router::new().nest("/api", api)
+    Router::new()
+        .nest("/api", api)
+        .merge(crabbase_realtime::routes(realtime_state))
 }
 
 /// Public health probe. It must stay available in release builds (unlike the

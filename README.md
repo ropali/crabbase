@@ -43,7 +43,7 @@ crates/
   api/               Axum REST router (all HTTP endpoints)
   auth/              JWT service, refresh-token rotation, OTP/password reset
   files/             File storage (local disk / S3-compatible)
-  realtime/          (placeholder) WebSockets / sync
+  realtime/          Transactional outbox CDC + SSE (/api/realtime)
   hooks/             (placeholder) Background hooks
   admin-ui/          Yew admin dashboard, embedded into the binary
 migrations/          SQL migrations (embedded in the binary, run at boot)
@@ -252,6 +252,7 @@ docker compose down
 | [Getting started](docs/getting-started.md) | Installation, configuration, running, Makefile targets |
 | [Collections & records](docs/collections-and-records.md) | Field types, creating/updating schemas, CRUD endpoints, dynamic `?filter`, relation `?expand`, API rules |
 | [Authentication](docs/authentication.md) | Auth collections, login/refresh/logout, password reset, superusers |
+| [Realtime](docs/realtime.md) | SSE subscriptions, topics & projections, auth, `Last-Event-ID` replay, resync handling, configuration, production notes |
 | [Files & uploads](docs/files-and-uploads.md) | File columns, multipart uploads, attaching files to records, protected downloads/file tokens, storage backends |
 | [Settings & email](docs/settings-email.md) | App/mail/storage settings, SMTP setup, email templates |
 | [Logging](docs/logging.md) | Console/file output, opt-in JSON files with bounded retention, database audit logging, log database vs schema, migrations |
@@ -315,11 +316,12 @@ Implemented and working:
 - Durable background jobs and crons: a Postgres-backed `_jobs` queue (leases, retries with exponential backoff) fed by `_crons` schedules, running in-process with `serve`/`admin` or in a dedicated `crabbase worker`; built-in handlers for `backup.create`, `backups.prune`, `logs.cleanup`, `jobs.cleanup`, `otp.cleanup`, and `db.vacuum`
 - Backups via `pg_dump`: manual or scheduled runs, catalog/list/download/delete, retention pruning (keeps the newest successful snapshot), and local or S3-compatible storage; managed from Settings → Backups / Settings → Crons or the `/api/backups`, `/api/crons`, and `/api/jobs` endpoints
 - Audit logging: one event per HTTP request in `_logs` (severity, action, actor, target, status, duration, IP, user agent, free-form `data`) plus internal events at or above `min_level` — the default `warn` keeps failed/denied requests, `info` also captures successful ones — written by a background batcher into a separate database/schema if configured, and browsable in the dashboard's Logs page or through `GET /api/logs` and `GET /api/logs/stats`
+- Realtime over SSE: subscribe to collections or individual records on one stream, auth/permission enforcement, `select` projections, `Last-Event-ID` replay, resync notices, connection stats, configurable limits/heartbeat/retention; see [Realtime](docs/realtime.md)
 - Swagger UI / OpenAPI (debug builds only)
 
 Not yet implemented or incomplete:
 
-- **Realtime** — no websockets/SSE subscriptions; `crates/realtime` is a stub.
+- **WebSocket transport** — realtime currently supports SSE only (`/api/realtime`); no WebSocket endpoint yet.
 - **Hooks** — no lifecycle or background event hooks; `crates/hooks` is a stub.
 - **Dedicated registration & email-verification endpoints** — public signup works by setting `create_rule = ""` on an auth collection and POSTing a record; `allowPublicUserRegistration` exists but is not enforced, and there is no verification flow. Unverified users cannot log in, `verified` is not write-protected for non-admin callers, and an admin must review/verify accounts manually.
 - **Log trace context** — `trace_id` / `span_id` / `request_id` are carried on `AuditEvent` but not persisted: the columns in `migrations-logs/00001` are still commented out and nothing populates them. Correlating several events to one trace is not possible yet.

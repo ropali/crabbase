@@ -24,6 +24,15 @@ max_request_body_mb = 100
 host = "0.0.0.0"
 port = 9898
 
+# Realtime CDC + SSE (/api/realtime). All values shown are defaults.
+[realtime]
+enabled = true              # false disables outbox emission on API writes
+max_connections = 10000     # per-process SSE stream cap
+broadcast_capacity = 1024   # in-process broadcast ring buffer size
+max_queue_depth = 256       # per-connection outbound queue slots
+heartbeat_secs = 15         # SSE keepalive interval
+retention_days = 3          # drop daily outbox partitions older than this
+
 # Allows all - for production exact urls e.x  cors_origins = ["https://app.example.com", "http://localhost:3000"]
 cors_origins = ["*"]
 

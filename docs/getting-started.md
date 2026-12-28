@@ -66,7 +66,9 @@ password = "admin123"   # or $ADMIN_PASSWORD to pull from env
 cors_origins = ["https://app.example.com", "http://localhost:3000"]
 ```
 
-Same-origin requests, including the embedded admin dashboard, do not need an entry. If the dashboard is reverse-proxied under its own domain, add that domain here too. The allowlist permits the usual REST methods and the `Authorization`, `Content-Type`, and `Accept` headers; auth uses `Authorization: Bearer` rather than cookies, so credentialed (cookie) CORS is intentionally not enabled.
+Same-origin requests, including the embedded admin dashboard, do not need an entry. If the dashboard is reverse-proxied under its own domain, add that domain here too. The allowlist permits the usual REST methods and the `Authorization`, `Content-Type`, `Accept`, `Cache-Control`, and `Last-Event-ID` headers; auth uses `Authorization: Bearer` rather than cookies, so credentialed (cookie) CORS is intentionally not enabled.
+
+**Realtime (SSE):** change events are served over SSE at `/api/realtime` in both `serve` and `admin`. Tune connection limits, buffering, heartbeat, and replay retention under `[realtime]`; see [Realtime](realtime.md) for usage, configuration, and production deployment notes.
 
 **Upload size limit:** `[server].max_request_body_mb` caps every request body in MiB, multipart uploads included. The default is 100 MiB; oversized requests get `413 PAYLOAD_TOO_LARGE`. Uploads are streamed through a temporary file, so multi-GB limits also require staging disk space and matching reverse-proxy body-size/timeout settings. See [Files & uploads → Large uploads](files-and-uploads.md#large-uploads).
 

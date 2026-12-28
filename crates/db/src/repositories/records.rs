@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::Value;
-use sqlx::{Pool, Postgres, Row};
+use sqlx::{Column as _, Pool, Postgres, Row};
 use tracing::warn;
 use uuid::Uuid;
 
@@ -10,6 +10,7 @@ use crate::{
     binder::{bind_typed_value, bind_typed_value_to_query},
     repositories::collections::CollectionRepository,
 };
+use crabbase_core::outbox::{Op, Origin, RealtimeSink};
 use crabbase_core::{
     errors::RepositoryError,
     models::{
@@ -99,6 +100,19 @@ fn validate_write_fields(
 pub struct RecordsRepository {
     db: Pool<Postgres>,
     file_deleter: Option<Arc<dyn FileDeleter>>,
+    realtime: RealtimeSink,
+}
+
+/// Flat row JSON stored in the outbox: system columns plus every declared
+/// field, raw (hidden/auth columns included). Sanitization happens at render
+/// time in `crabbase_realtime::auth::sanitize_event_record`.
+fn row_as_json(row: &sqlx::postgres::PgRow) -> Value {
+    let mut map = serde_json::Map::new();
+    for col in row.columns() {
+        let name = col.name();
+        map.insert(name.to_string(), Record::column_to_value(row, name));
+    }
+    Value::Object(map)
 }
 
 pub struct CompiledRule {
@@ -111,11 +125,17 @@ impl RecordsRepository {
         Self {
             db,
             file_deleter: None,
+            realtime: RealtimeSink::disabled(),
         }
     }
 
     pub fn with_file_deleter(mut self, deleter: Arc<dyn FileDeleter>) -> Self {
         self.file_deleter = Some(deleter);
+        self
+    }
+
+    pub fn with_realtime(mut self, realtime: RealtimeSink) -> Self {
+        self.realtime = realtime;
         self
     }
 
@@ -1011,44 +1031,65 @@ impl RecordsRepository {
         }
         separated_values.push_unseparated(")");
 
-        query_builder.push(" RETURNING id, created, updated");
+        query_builder.push(" RETURNING *");
         let query = query_builder.build();
 
-        match query.fetch_one(&self.db).await {
-            Ok(row) => {
-                let id: String = if let Ok(id_str) = row.try_get::<String, _>("id") {
-                    id_str
-                } else {
-                    row.try_get::<uuid::Uuid, _>("id")?.to_string()
-                };
-
-                let mut record = Record {
-                    id,
-                    data: body.data,
-                    expand: None,
-                    created: row.try_get::<chrono::DateTime<chrono::Utc>, _>("created")?,
-                    updated: row.try_get::<chrono::DateTime<chrono::Utc>, _>("updated")?,
-                };
-
-                let mut create_ctx = sql_context.clone();
-                if create_ctx.auth.is_none() {
-                    create_ctx.auth = Some(serde_json::json!({
-                        "id": record.id,
-                        "collectionName": col.name,
-                    }));
-                }
-
-                Self::sanitize_record(&mut record, &col, &create_ctx);
-                self.enrich_file_fields(std::slice::from_mut(&mut record), &col)
-                    .await;
-
-                Ok(record)
+        let mut tx = self.db.begin().await?;
+        let row = match query.fetch_one(&mut *tx).await {
+            Ok(row) => row,
+            Err(err) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to create the record".to_string(),
+                    source: Some(err.to_string()),
+                });
             }
-            Err(err) => Err(RepositoryError::QueryFailed {
-                message: "failed to create the record".to_string(),
-                source: Some(err.to_string()),
-            }),
+        };
+
+        let mut record = match Record::from_row(&row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
+
+        let event_record = row_as_json(&row);
+        if let Err(err) = self
+            .realtime
+            .emit_tx(
+                &mut tx,
+                &collection,
+                Op::Insert,
+                Some(&record.id),
+                Some(&event_record),
+                None,
+                Origin::Api,
+            )
+            .await
+        {
+            tx.rollback().await.ok();
+            return Err(err.into());
         }
+
+        tx.commit().await?;
+
+        let mut create_ctx = sql_context.clone();
+        if create_ctx.auth.is_none() {
+            create_ctx.auth = Some(serde_json::json!({
+                "id": record.id,
+                "collectionName": col.name,
+            }));
+        }
+
+        self.enrich_file_fields(std::slice::from_mut(&mut record), &col)
+            .await;
+        Self::sanitize_record(&mut record, &col, &create_ctx);
+
+        Ok(record)
     }
 
     pub async fn update_record(
@@ -1105,9 +1146,42 @@ impl RecordsRepository {
         let rule_clause =
             Self::compile_rule(&col.update_rule, &sql_context, payload.data.len() + 1)?;
 
-        // Validate record existence and return NotFound before attempting update.
-        // Raw data is required so replaced file ids/keys are still plain strings.
-        let existing_record = self.get_record_raw(collection, id).await?;
+        let mut tx = self.db.begin().await?;
+        let id_uuid = uuid::Uuid::parse_str(id).ok();
+
+        // Capture the old row in the SAME transaction that updates it. FOR
+        // UPDATE prevents a torn read between this SELECT and the UPDATE.
+        let old_sql = format!(
+            "SELECT * FROM {} WHERE id = $1 FOR UPDATE",
+            quote_ident(collection)
+        );
+        let mut old_query = sqlx::query(&old_sql);
+        old_query = if let Some(uuid) = id_uuid {
+            old_query.bind(uuid)
+        } else {
+            old_query.bind(id.to_string())
+        };
+        let old_row = match old_query.fetch_optional(&mut *tx).await {
+            Ok(row) => row,
+            Err(err) => {
+                tx.rollback().await.ok();
+                return Err(err.into());
+            }
+        };
+        let Some(old_row) = old_row else {
+            tx.rollback().await.ok();
+            return Err(RepositoryError::NotFound(format!("record {id}")));
+        };
+        let existing_record = match Record::from_row(&old_row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode existing record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
 
         // Determine if any File fields are being replaced or cleared
         let files_to_delete = if self.file_deleter.is_some() {
@@ -1119,21 +1193,33 @@ impl RecordsRepository {
         if col.collection_type.eq_ignore_ascii_case("auth")
             && let Some(serde_json::Value::String(plain_pw)) = payload.data.get("password")
         {
-            let existing_pw_row: Option<(Option<String>,)> = sqlx::query_as(&format!(
+            let existing_pw_row: Option<(Option<String>,)> = match sqlx::query_as(&format!(
                 "SELECT password FROM {} WHERE id = $1::uuid",
                 quote_ident(collection)
             ))
             .bind(id)
-            .fetch_optional(&self.db)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(RepositoryError::from)?;
+            {
+                Ok(row) => row,
+                Err(e) => {
+                    tx.rollback().await.ok();
+                    return Err(e.into());
+                }
+            };
 
             let existing_pw_hash = existing_pw_row.and_then(|r| r.0);
 
             if existing_pw_hash.as_deref() != Some(plain_pw.as_str()) {
-                let hashed_pw = bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST).map_err(|e| {
-                    RepositoryError::OtherError(format!("Failed to hash password: {e}"))
-                })?;
+                let hashed_pw = match bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST) {
+                    Ok(hash) => hash,
+                    Err(e) => {
+                        tx.rollback().await.ok();
+                        return Err(RepositoryError::OtherError(format!(
+                            "Failed to hash password: {e}"
+                        )));
+                    }
+                };
 
                 payload
                     .data
@@ -1151,7 +1237,13 @@ impl RecordsRepository {
             }
             sql.push_str(&quote_ident(col_name));
             sql.push_str(&format!(" = ${}", idx + 1));
-            typed_values.push(coerce_field_value(&col.fields, col_name, val)?);
+            match coerce_field_value(&col.fields, col_name, val) {
+                Ok(value) => typed_values.push(value),
+                Err(e) => {
+                    tx.rollback().await.ok();
+                    return Err(e);
+                }
+            }
         }
 
         sql.push_str(&format!(
@@ -1162,13 +1254,13 @@ impl RecordsRepository {
         if let Some(compiled) = &rule_clause {
             sql.push_str(&format!(" AND ({})", compiled.sql_clause));
         }
+        sql.push_str(" RETURNING *");
 
         let mut query = sqlx::query(&sql);
         for typed in &typed_values {
             query = bind_typed_value_to_query(query, typed);
         }
 
-        let id_uuid = uuid::Uuid::parse_str(id).ok();
         query = if let Some(uuid) = id_uuid {
             query.bind(uuid)
         } else {
@@ -1181,24 +1273,59 @@ impl RecordsRepository {
             }
         }
 
-        let res = query.execute(&self.db).await?;
+        let new_row = match query.fetch_optional(&mut *tx).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::NotFound(format!("record {id}")));
+            }
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(e.into());
+            }
+        };
+        let new_record = match Record::from_row(&new_row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode updated record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
 
-        if res.rows_affected() == 0 {
-            return Err(RepositoryError::NotFound(format!("record {id}")));
+        let old_json = row_as_json(&old_row);
+        let new_json = row_as_json(&new_row);
+        if let Err(err) = self
+            .realtime
+            .emit_tx(
+                &mut tx,
+                collection,
+                Op::Update,
+                Some(id),
+                Some(&new_json),
+                Some(&old_json),
+                Origin::Api,
+            )
+            .await
+        {
+            tx.rollback().await.ok();
+            return Err(err.into());
         }
 
-        // Clean up orphaned files if file deleter is configured
+        tx.commit().await?;
+
+        // Clean up orphaned files only after the transaction has committed.
         if let Some(deleter) = &self.file_deleter {
             for key in files_to_delete {
                 let _ = deleter.delete_file(&key).await;
             }
         }
 
-        // Fetch and return the updated record using trusted internal admin context
-        // so the return payload is not blocked if `view_rule` is restricted to admins.
-        let mut updated_rec = self
-            .get_record(collection, id, None, &SqlContext::admin())
-            .await?;
+        let mut updated_rec = new_record;
+        self.enrich_file_fields(std::slice::from_mut(&mut updated_rec), &col)
+            .await;
         Self::sanitize_record(&mut updated_rec, &col, &sql_context);
         Ok(updated_rec)
     }
@@ -1219,14 +1346,6 @@ impl RecordsRepository {
 
         let col = col_repo.get_by_name(collection).await?;
 
-        // If collection has File fields and file_deleter is set, fetch record before deleting
-        let has_file_fields = col.fields.iter().any(|f| f.data_type == DataTypes::File);
-        let existing_record = if has_file_fields && self.file_deleter.is_some() {
-            self.get_record_raw(collection, id).await.ok()
-        } else {
-            None
-        };
-
         // Enforce delete_rule
         let rule_clause = Self::compile_rule(&col.delete_rule, sql_context, 1)?;
 
@@ -1239,7 +1358,9 @@ impl RecordsRepository {
             sql.push_str(&format!(" AND ({})", compiled.sql_clause));
             bindings = compiled.bindings;
         }
+        sql.push_str(" RETURNING *");
 
+        let mut tx = self.db.begin().await?;
         let mut query = if let Some(uuid) = id_uuid {
             sqlx::query(&sql).bind(uuid)
         } else {
@@ -1250,14 +1371,51 @@ impl RecordsRepository {
             query = query.bind(b);
         }
 
-        let res = query.execute(&self.db).await?;
-        if res.rows_affected() == 0 {
-            return Err(RepositoryError::NotFound(format!("record {id}")));
+        let deleted_row = match query.fetch_optional(&mut *tx).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::NotFound(format!("record {id}")));
+            }
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(e.into());
+            }
+        };
+        let deleted_record = match Record::from_row(&deleted_row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode deleted record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
+
+        let deleted_json = row_as_json(&deleted_row);
+        if let Err(err) = self
+            .realtime
+            .emit_tx(
+                &mut tx,
+                collection,
+                Op::Delete,
+                Some(id),
+                Some(&deleted_json),
+                Some(&deleted_json),
+                Origin::Api,
+            )
+            .await
+        {
+            tx.rollback().await.ok();
+            return Err(err.into());
         }
 
-        // Clean up associated files if file deleter is configured
-        if let (Some(existing), Some(deleter)) = (existing_record, &self.file_deleter) {
-            let files_to_delete = Self::extract_file_keys(&col, &existing.data);
+        tx.commit().await?;
+
+        // Clean up associated files only after the transaction has committed.
+        if let Some(deleter) = &self.file_deleter {
+            let files_to_delete = Self::extract_file_keys(&col, &deleted_record.data);
             for key in files_to_delete {
                 let _ = deleter.delete_file(&key).await;
             }
