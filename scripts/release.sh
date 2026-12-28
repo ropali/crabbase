@@ -38,6 +38,12 @@ if [[ ! "$NUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 VERSION="v${NUM}"
 
+if ! command -v git-cliff >/dev/null 2>&1; then
+    echo "error: git-cliff is required to update CHANGELOG.md" >&2
+    echo "       install: https://git-cliff.org/docs/installation" >&2
+    exit 1
+fi
+
 # Releases are cut from an up-to-date, clean main branch.
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [[ "$BRANCH" != "main" ]]; then
@@ -63,6 +69,13 @@ fi
 
 # Verify the crate builds and Cargo.lock matches the manifest version.
 cargo check -p crabbase --locked >/dev/null
+
+# Regenerate CHANGELOG.md for this version and commit it with the release.
+git cliff --tag "${VERSION}" --output CHANGELOG.md
+git add CHANGELOG.md
+if ! git diff --cached --quiet; then
+    git commit -m "chore(release): ${VERSION}"
+fi
 
 git tag -a "${VERSION}" -m "${VERSION}"
 git push origin main

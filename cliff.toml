@@ -1,0 +1,60 @@
+# git-cliff configuration — https://git-cliff.org/docs/configuration
+#
+# Changelog entries are generated from Conventional Commits. Use prefixes like:
+#   feat: add realtime endpoint
+#   fix: release transaction on rejected update
+#   docs: update realtime guide
+#   perf: batch outbox queries
+#   refactor: move outbox to core
+#   test: add SSE integration tests
+#   chore: maintenance
+# Breaking changes can use `feat!:` or a `BREAKING CHANGE:` footer.
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to Crabbase are documented in this file. The format is
+based on [Keep a Changelog](https://keepachangelog.com/) and this project uses
+[Conventional Commits](https://www.conventionalcommits.org/).
+
+"""
+body = """
+{% if version %}## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else %}## [Unreleased]
+{% endif %}{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim | upper_first }}
+{% for commit in commits %}- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }}{% if commit.breaking %} **[breaking]**{% endif %} ([{{ commit.id | truncate(length=7, end="") }}](https://github.com/ropali/crabbase/commit/{{ commit.id }}))
+{% endfor %}{% endfor %}"""
+trim = true
+render_always = true
+postprocessors = []
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+split_commits = false
+commit_preprocessors = []
+protect_breaking_commits = true
+commit_parsers = [
+    { message = "^feat\\(docs\\)", group = "<!-- 2 -->Documentation" },
+    { message = "^feat\\(script\\)", group = "<!-- 7 -->Tooling" },
+    { message = "^feat", group = "<!-- 0 -->Features" },
+    { message = "^fix", group = "<!-- 1 -->Bug Fixes" },
+    { message = "^docs?", group = "<!-- 2 -->Documentation" },
+    { message = "^perf", group = "<!-- 3 -->Performance" },
+    { message = "^refactor", group = "<!-- 4 -->Refactoring" },
+    { message = "^test", group = "<!-- 5 -->Testing" },
+    { message = "^chore\\(release\\)", skip = true },
+    { message = "^chore\\(deps", skip = true },
+    { message = "^chore|^ci", group = "<!-- 7 -->Tooling" },
+    { message = "^revert", group = "<!-- 8 -->Revert" },
+    { message = ".*", group = "<!-- 9 -->Other" },
+]
+filter_commits = false
+fail_on_unmatched_commit = false
+link_parsers = []
+use_branch_tags = false
+topo_order = false
+topo_order_commits = false
+sort_commits = "oldest"

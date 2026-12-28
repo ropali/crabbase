@@ -26,6 +26,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Resolve release tag
         id: release
@@ -49,6 +52,24 @@ jobs:
           esac
 
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Generate release notes (tag push)
+        if: github.event_name != 'workflow_dispatch'
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+        env:
+          OUTPUT: release-notes.md
+
+      - name: Generate release notes (manual)
+        if: github.event_name == 'workflow_dispatch'
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --tag ${{ inputs.tag }} --unreleased --strip header
+        env:
+          OUTPUT: release-notes.md
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -88,8 +109,8 @@ jobs:
         with:
           tag_name: ${{ steps.release.outputs.tag }}
           name: ${{ steps.release.outputs.tag }}
+          body_path: release-notes.md
           target_commitish: ${{ github.sha }}
-          generate_release_notes: true
           files: |
             dist/*.tar.gz
             dist/*.sha256
