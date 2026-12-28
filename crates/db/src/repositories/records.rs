@@ -1038,6 +1038,7 @@ impl RecordsRepository {
         let row = match query.fetch_one(&mut *tx).await {
             Ok(row) => row,
             Err(err) => {
+                tx.rollback().await.ok();
                 return Err(RepositoryError::QueryFailed {
                     message: "failed to create the record".to_string(),
                     source: Some(err.to_string()),
@@ -1045,13 +1046,20 @@ impl RecordsRepository {
             }
         };
 
-        let mut record = Record::from_row(&row).map_err(|e| RepositoryError::QueryFailed {
-            message: "failed to decode record".to_string(),
-            source: Some(e.to_string()),
-        })?;
+        let mut record = match Record::from_row(&row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
 
         let event_record = row_as_json(&row);
-        self.realtime
+        if let Err(err) = self
+            .realtime
             .emit_tx(
                 &mut tx,
                 &collection,
@@ -1061,7 +1069,11 @@ impl RecordsRepository {
                 None,
                 Origin::Api,
             )
-            .await?;
+            .await
+        {
+            tx.rollback().await.ok();
+            return Err(err.into());
+        }
 
         tx.commit().await?;
 
@@ -1149,15 +1161,27 @@ impl RecordsRepository {
         } else {
             old_query.bind(id.to_string())
         };
-        let old_row = old_query.fetch_optional(&mut *tx).await?;
+        let old_row = match old_query.fetch_optional(&mut *tx).await {
+            Ok(row) => row,
+            Err(err) => {
+                tx.rollback().await.ok();
+                return Err(err.into());
+            }
+        };
         let Some(old_row) = old_row else {
+            tx.rollback().await.ok();
             return Err(RepositoryError::NotFound(format!("record {id}")));
         };
-        let existing_record =
-            Record::from_row(&old_row).map_err(|e| RepositoryError::QueryFailed {
-                message: "failed to decode existing record".to_string(),
-                source: Some(e.to_string()),
-            })?;
+        let existing_record = match Record::from_row(&old_row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode existing record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
 
         // Determine if any File fields are being replaced or cleared
         let files_to_delete = if self.file_deleter.is_some() {
@@ -1169,21 +1193,33 @@ impl RecordsRepository {
         if col.collection_type.eq_ignore_ascii_case("auth")
             && let Some(serde_json::Value::String(plain_pw)) = payload.data.get("password")
         {
-            let existing_pw_row: Option<(Option<String>,)> = sqlx::query_as(&format!(
+            let existing_pw_row: Option<(Option<String>,)> = match sqlx::query_as(&format!(
                 "SELECT password FROM {} WHERE id = $1::uuid",
                 quote_ident(collection)
             ))
             .bind(id)
             .fetch_optional(&mut *tx)
             .await
-            .map_err(RepositoryError::from)?;
+            {
+                Ok(row) => row,
+                Err(e) => {
+                    tx.rollback().await.ok();
+                    return Err(e.into());
+                }
+            };
 
             let existing_pw_hash = existing_pw_row.and_then(|r| r.0);
 
             if existing_pw_hash.as_deref() != Some(plain_pw.as_str()) {
-                let hashed_pw = bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST).map_err(|e| {
-                    RepositoryError::OtherError(format!("Failed to hash password: {e}"))
-                })?;
+                let hashed_pw = match bcrypt::hash(plain_pw, bcrypt::DEFAULT_COST) {
+                    Ok(hash) => hash,
+                    Err(e) => {
+                        tx.rollback().await.ok();
+                        return Err(RepositoryError::OtherError(format!(
+                            "Failed to hash password: {e}"
+                        )));
+                    }
+                };
 
                 payload
                     .data
@@ -1201,7 +1237,13 @@ impl RecordsRepository {
             }
             sql.push_str(&quote_ident(col_name));
             sql.push_str(&format!(" = ${}", idx + 1));
-            typed_values.push(coerce_field_value(&col.fields, col_name, val)?);
+            match coerce_field_value(&col.fields, col_name, val) {
+                Ok(value) => typed_values.push(value),
+                Err(e) => {
+                    tx.rollback().await.ok();
+                    return Err(e);
+                }
+            }
         }
 
         sql.push_str(&format!(
@@ -1231,17 +1273,32 @@ impl RecordsRepository {
             }
         }
 
-        let Some(new_row) = query.fetch_optional(&mut *tx).await? else {
-            return Err(RepositoryError::NotFound(format!("record {id}")));
+        let new_row = match query.fetch_optional(&mut *tx).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::NotFound(format!("record {id}")));
+            }
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(e.into());
+            }
         };
-        let new_record = Record::from_row(&new_row).map_err(|e| RepositoryError::QueryFailed {
-            message: "failed to decode updated record".to_string(),
-            source: Some(e.to_string()),
-        })?;
+        let new_record = match Record::from_row(&new_row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode updated record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
 
         let old_json = row_as_json(&old_row);
         let new_json = row_as_json(&new_row);
-        self.realtime
+        if let Err(err) = self
+            .realtime
             .emit_tx(
                 &mut tx,
                 collection,
@@ -1251,7 +1308,11 @@ impl RecordsRepository {
                 Some(&old_json),
                 Origin::Api,
             )
-            .await?;
+            .await
+        {
+            tx.rollback().await.ok();
+            return Err(err.into());
+        }
 
         tx.commit().await?;
 
@@ -1310,17 +1371,31 @@ impl RecordsRepository {
             query = query.bind(b);
         }
 
-        let Some(deleted_row) = query.fetch_optional(&mut *tx).await? else {
-            return Err(RepositoryError::NotFound(format!("record {id}")));
+        let deleted_row = match query.fetch_optional(&mut *tx).await {
+            Ok(Some(row)) => row,
+            Ok(None) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::NotFound(format!("record {id}")));
+            }
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(e.into());
+            }
         };
-        let deleted_record =
-            Record::from_row(&deleted_row).map_err(|e| RepositoryError::QueryFailed {
-                message: "failed to decode deleted record".to_string(),
-                source: Some(e.to_string()),
-            })?;
+        let deleted_record = match Record::from_row(&deleted_row) {
+            Ok(record) => record,
+            Err(e) => {
+                tx.rollback().await.ok();
+                return Err(RepositoryError::QueryFailed {
+                    message: "failed to decode deleted record".to_string(),
+                    source: Some(e.to_string()),
+                });
+            }
+        };
 
         let deleted_json = row_as_json(&deleted_row);
-        self.realtime
+        if let Err(err) = self
+            .realtime
             .emit_tx(
                 &mut tx,
                 collection,
@@ -1330,7 +1405,11 @@ impl RecordsRepository {
                 Some(&deleted_json),
                 Origin::Api,
             )
-            .await?;
+            .await
+        {
+            tx.rollback().await.ok();
+            return Err(err.into());
+        }
 
         tx.commit().await?;
 

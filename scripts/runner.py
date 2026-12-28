@@ -799,6 +799,18 @@ def main():
                     ["cargo", "test", "-p", "crabbase_auth", "--no-fail-fast", "--", "--nocapture"],
                 ),
                 (
+                    "⚡ Realtime CDC & SSE Tests (crabbase_realtime)",
+                    [
+                        "cargo",
+                        "test",
+                        "-p",
+                        "crabbase_realtime",
+                        "--no-fail-fast",
+                        "--",
+                        "--nocapture",
+                    ],
+                ),
+                (
                     "🌐 HTTP API Tests (crabbase_api)",
                     [
                         "cargo",
@@ -840,6 +852,18 @@ def main():
                 ["cargo", "test", "-p", "crabbase_auth", "--no-fail-fast", "--", "--nocapture"],
             ),
             (
+                "⚡ Realtime CDC & SSE Tests (crabbase_realtime)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase_realtime",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
+            ),
+            (
                 "🌐 HTTP API Tests (crabbase_api)",
                 ["cargo", "test", "-p", "crabbase_api", "--tests", "--no-fail-fast", "--", "--nocapture"],
             ),
@@ -863,6 +887,18 @@ def main():
                 "👤 Auth & OTP DB Tests (crabbase_auth)",
                 ["cargo", "test", "-p", "crabbase_auth", "--no-fail-fast", "--", "--nocapture"],
             ),
+            (
+                "⚡ Realtime CDC & SSE Tests (crabbase_realtime)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase_realtime",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
+            ),
         ]
     elif mode in ["api", "integration", "http"]:
         print_banner("HTTP API INTEGRATION TESTS", db_url)
@@ -870,6 +906,22 @@ def main():
             (
                 "🌐 HTTP API Integration Tests (crabbase_api)",
                 ["cargo", "test", "-p", "crabbase_api", "--tests", "--no-fail-fast", "--", "--nocapture"],
+            )
+        ]
+    elif mode in ["realtime", "rt"]:
+        print_banner("REALTIME CDC & SSE TESTS", db_url)
+        test_suites_to_run = [
+            (
+                "⚡ Realtime CDC & SSE Tests (crabbase_realtime)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase_realtime",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
             )
         ]
     else:

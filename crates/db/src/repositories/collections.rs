@@ -485,7 +485,10 @@ impl CollectionRepository {
             .await?;
 
         // Synthetic resync marker instead of one DELETE event per row.
-        self.realtime.resync(&mut *tx, &name).await?;
+        if let Err(e) = self.realtime.resync(&mut *tx, &name).await {
+            tx.rollback().await.ok();
+            return Err(e.into());
+        }
 
         tx.commit().await?;
         Ok(true)

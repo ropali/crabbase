@@ -286,3 +286,63 @@ pub async fn emit_collection_resync(
         .await?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn event(
+        op: Op,
+        record: Option<serde_json::Value>,
+        old: Option<serde_json::Value>,
+    ) -> ChangeEvent {
+        ChangeEvent {
+            id: 1,
+            collection: "notes".to_string(),
+            op,
+            record_id: Some("r1".to_string()),
+            record,
+            old_record: old,
+            committed_at: chrono::Utc::now(),
+            origin: Origin::Api,
+        }
+    }
+
+    #[test]
+    fn effective_record_picks_the_right_side_of_a_change() {
+        let row = json!({"id": "r1", "title": "x"});
+        assert_eq!(
+            event(Op::Insert, Some(row.clone()), None)
+                .effective_record()
+                .unwrap()["title"],
+            "x"
+        );
+        assert_eq!(
+            event(Op::Update, Some(row.clone()), Some(json!({"title": "old"})))
+                .effective_record()
+                .unwrap()["title"],
+            "x"
+        );
+        assert_eq!(
+            event(Op::Delete, Some(row.clone()), Some(row.clone()))
+                .effective_record()
+                .unwrap()["title"],
+            "x"
+        );
+        // Delete falls back to old_record when record is absent.
+        assert_eq!(
+            event(Op::Delete, None, Some(row.clone()))
+                .effective_record()
+                .unwrap()["title"],
+            "x"
+        );
+    }
+
+    #[test]
+    fn truncate_marker_is_recognized() {
+        assert!(event(Op::Delete, None, None).is_collection_resync());
+        assert!(!event(Op::Delete, Some(json!({})), Some(json!({}))).is_collection_resync());
+        assert!(!event(Op::Insert, None, None).is_collection_resync());
+    }
+}

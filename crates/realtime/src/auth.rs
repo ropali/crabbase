@@ -91,6 +91,9 @@ pub fn validate_select(select: &[String], col: &Collection) -> Result<(), &'stat
     let is_auth = col.collection_type.eq_ignore_ascii_case("auth");
     for name in select {
         let is_system = matches!(name.as_str(), "id" | "created" | "updated");
+        if is_auth && matches!(name.as_str(), "password" | "token_key" | "tokenKey") {
+            return Err("forbidden");
+        }
         let field = col.fields.iter().find(|f| &f.name == name);
         if !is_system && field.is_none() {
             return Err("unknown column");
@@ -98,9 +101,6 @@ pub fn validate_select(select: &[String], col: &Collection) -> Result<(), &'stat
         if let Some(f) = field
             && f.hidden
         {
-            return Err("forbidden");
-        }
-        if is_auth && matches!(name.as_str(), "password" | "token_key" | "tokenKey") {
             return Err("forbidden");
         }
     }
@@ -502,5 +502,110 @@ mod tests {
             rule.evaluate(Some(&json!({ "title": "hello" }))),
             Verdict::Unsupported
         );
+    }
+
+    fn collection(collection_type: &str, fields: Vec<crabbase_core::models::Column>) -> Collection {
+        Collection {
+            id: "col-1".to_string(),
+            name: "col".to_string(),
+            system: false,
+            collection_type: collection_type.to_string(),
+            fields,
+            indexes: vec![],
+            list_rule: None,
+            view_rule: None,
+            create_rule: None,
+            update_rule: None,
+            delete_rule: None,
+            options: crabbase_core::models::CollectionOptions { auth_token: None },
+            created: chrono::Utc::now(),
+            updated: chrono::Utc::now(),
+        }
+    }
+
+    fn field(name: &str, hidden: bool) -> crabbase_core::models::Column {
+        crabbase_core::models::Column {
+            name: name.to_string(),
+            data_type: crabbase_core::models::DataTypes::PlainText,
+            hidden,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sanitize_removes_hidden_and_auth_secrets_but_keeps_owner_email() {
+        let col = collection(
+            "auth",
+            vec![
+                field("email", false),
+                field("emailVisibility", false),
+                field("membership", true),
+            ],
+        );
+        let row = json!({
+            "id": "u1",
+            "email": "owner@example.com",
+            "emailVisibility": false,
+            "password": "hash",
+            "token_key": "tk",
+            "membership": "gold",
+        });
+
+        let anonymous = sanitize_event_record(&row, &col, false, None);
+        assert_eq!(anonymous.get("id"), Some(&json!("u1")));
+        assert!(anonymous.get("password").is_none());
+        assert!(anonymous.get("token_key").is_none());
+        assert!(anonymous.get("membership").is_none());
+        assert!(anonymous.get("email").is_none());
+
+        // Owner sees their own email even when emailVisibility is false.
+        let owner = sanitize_event_record(&row, &col, false, Some("u1"));
+        assert_eq!(owner.get("email"), Some(&json!("owner@example.com")));
+
+        // Admin sees email but secrets stay hidden.
+        let admin = sanitize_event_record(&row, &col, true, None);
+        assert_eq!(admin.get("email"), Some(&json!("owner@example.com")));
+        assert!(admin.get("password").is_none());
+        assert!(admin.get("token_key").is_none());
+
+        // Public emailVisibility exposes email to everyone.
+        let public_row = json!({
+            "id": "u1",
+            "email": "public@example.com",
+            "emailVisibility": true,
+            "password": "hash",
+        });
+        let public = sanitize_event_record(&public_row, &col, false, None);
+        assert_eq!(public.get("email"), Some(&json!("public@example.com")));
+    }
+
+    #[test]
+    fn validate_select_rejects_unknown_hidden_and_auth_secret_columns() {
+        let base = collection("base", vec![field("title", false), field("secret", true)]);
+        assert!(validate_select(&["id".into(), "title".into()], &base).is_ok());
+        assert_eq!(validate_select(&["secret".into()], &base), Err("forbidden"));
+        assert_eq!(
+            validate_select(&["missing".into()], &base),
+            Err("unknown column")
+        );
+
+        let auth = collection("auth", vec![field("email", false)]);
+        assert_eq!(
+            validate_select(&["password".into()], &auth),
+            Err("forbidden")
+        );
+        assert_eq!(
+            validate_select(&["token_key".into()], &auth),
+            Err("forbidden")
+        );
+        assert!(validate_select(&["email".into()], &auth).is_ok());
+    }
+
+    #[test]
+    fn anonymous_identity_is_not_admin() {
+        let identity = Identity::anonymous();
+        assert!(!identity.is_admin());
+        assert!(!identity.is_auth_token);
+        assert!(identity.auth_ctx().auth.is_none());
     }
 }
