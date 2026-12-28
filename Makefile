@@ -4,7 +4,7 @@ DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/crabbase
 LOGS_DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/cb_logs
 LOGS_SCHEMA ?= logs
 
-.PHONY: validate run release build test test-unit test-db test-integration test-matrix test-raw test-raw-unit test-raw-integration cargo-test watch serve admin db-drop db-reset drop-tables logs-clear logs-truncate
+.PHONY: validate run release release-tag build test test-unit test-db test-integration test-matrix test-raw test-raw-unit test-raw-integration cargo-test watch serve admin db-drop db-reset drop-tables logs-clear logs-truncate
 
 validate:
 	cargo check
@@ -25,6 +25,11 @@ admin:
 release:
 	cd crates/admin-ui && CRABBASE_API_URL="/api" trunk build --release
 	cargo build --release
+
+# Tag the version in crabbase/Cargo.toml, push main + tag, trigger Release.
+# Bump the version in crabbase/Cargo.toml and commit first.
+release-tag:
+	./scripts/release.sh
 
 build:
 	cargo build
