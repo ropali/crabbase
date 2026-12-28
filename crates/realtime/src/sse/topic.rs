@@ -30,10 +30,9 @@ impl Topic {
 
     pub fn parse(raw: &str) -> Result<Self, TopicError> {
         let raw = raw.trim();
-        let body = raw.strip_prefix("crabbase:").unwrap_or(raw);
 
-        // Explicit wildcard support (`crabbase:*` or `*`); authorized admin-only later.
-        if body == "*" {
+        // Explicit wildcard support (`*`); authorized admin-only later.
+        if raw == "*" {
             return Ok(Topic {
                 collection: "*".into(),
                 record_id: None,
@@ -41,7 +40,7 @@ impl Topic {
             });
         }
 
-        let mut parts = body.splitn(2, ':');
+        let mut parts = raw.splitn(2, ':');
 
         let collection = parts.next().unwrap_or("").trim();
 
@@ -150,12 +149,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_prefixed_and_plain_topics() {
+    fn parses_plain_topic_and_rejects_prefix() {
         let plain = Topic::parse("notes:42").unwrap();
-        let prefixed = Topic::parse("crabbase:notes:42").unwrap();
-        assert_eq!(plain, prefixed);
-        assert_eq!(plain.wire(), "notes:42");
+        assert_eq!(plain.collection, "notes");
         assert_eq!(plain.record_id.as_deref(), Some("42"));
+        assert_eq!(plain.wire(), "notes:42");
+        assert_eq!(
+            Topic::parse("crabbase:notes:42"),
+            Err(TopicError::Malformed)
+        );
     }
 
     #[test]
