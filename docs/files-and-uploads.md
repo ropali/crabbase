@@ -15,14 +15,25 @@ Typical workflow:
 The admin dashboard supports this end to end: create a `File` column, then use
 the upload control in the create/edit record drawer.
 
+**In this guide:** [Create file columns](#defining-file-columns) ·
+[Upload files](#uploading-files) · [Attach to records](#attaching-files-to-records) ·
+[List & download](#listing-and-downloading-files) · [Protected files](#protected-files) ·
+[Storage configuration](#storage-configuration) · [Troubleshooting](#troubleshooting)
+
 ---
 
 ## Quick start
 
 ```sh
+# Get an admin token
+TOKEN=$(curl -s -X POST http://localhost:8989/api/auth/_superusers/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@crabbase.local","password":"admin123"}' \
+  | jq -r .tokens.accessToken)
+
 # 1. Create a collection with a public cover image column
 curl -X POST http://localhost:8989/api/collections \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "articles",
@@ -296,7 +307,7 @@ A multi-file field returns an array of such objects.
 ### Lifecycle and cleanup
 
 - Replacing a file, removing an item from a multi-file array, or clearing the
-  field deletes the old bytes and its `_files` metadata row.
+  field deletes the old bytes and its stored file metadata.
 - Deleting a record deletes every file referenced by its file fields.
 - Uploads that were never attached to a record are **not** cleaned up
   automatically. They remain available in the collection's file list until an
@@ -480,7 +491,7 @@ settings have been saved; when unset, Crabbase defaults to local storage under
 
 ```sh
 curl -X POST http://localhost:8989/api/settings/storage \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "storageType": "local",
@@ -491,12 +502,14 @@ curl -X POST http://localhost:8989/api/settings/storage \
 `basePath` is relative to the server's working directory unless absolute.
 A leading `$HOME` is expanded at runtime. The directory must be writable by the
 Crabbase process. (`local_path` is also accepted as an alias for `basePath`.)
+When storage settings have not been saved yet, new uploads default to
+`./uploads`.
 
 ### S3-compatible storage
 
 ```sh
 curl -X POST http://localhost:8989/api/settings/storage \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "storageType": "s3",
@@ -522,10 +535,10 @@ curl -X POST http://localhost:8989/api/settings/storage \
 | `s3.endpoint` | Optional custom endpoint for MinIO, Cloudflare R2, etc. Empty means AWS. |
 | `s3.forcePathStyle` | Enable for MinIO and other path-style S3 services. |
 
-Existing files are not migrated when the storage setting changes. Each file's
-`_files` row records its backend and container, so old files stay readable as
-long as the corresponding local path or S3 credentials are still available.
-Uploads made after the change use the new backend.
+Existing files are not migrated when the storage setting changes. Each stored
+file remembers the backend and location where it was saved, so old files stay
+readable as long as the previous local path or S3 credentials are still
+available. New uploads use the updated backend.
 
 Credentials are stored in the settings table; protect admin access accordingly.
 

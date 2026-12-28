@@ -1,10 +1,26 @@
 # Authentication
 
-Crabbase ships a complete JWT auth system that works per collection — no code required. Any collection marked as type `auth` becomes login-capable; the built-in `_superusers` collection is used for admin access.
+Crabbase includes JWT authentication per collection. Any collection created with
+type `auth` becomes login-capable, and the built-in `_superusers` collection is
+used for admin access.
+
+## Quick overview
+
+- Create an **auth collection** (e.g. `users`) → you can immediately create user
+  records and call `/api/auth/users/login`.
+- New auth collections are private: **set `create_rule` to `""` if you want
+  public signup**, or create users yourself as an admin.
+- Users must be **verified** before they can log in. There is no verification API
+  yet; mark users as `verified` from the dashboard/API as an admin.
+- Send the returned `accessToken` as `Authorization: Bearer <token>` on API
+  requests. Refresh it with the `refreshToken` before/after it expires.
+
+---
 
 ## Auth collections
 
-Create an `auth` collection — in the dashboard's Create Collection drawer, pick type **Auth**; or via API:
+Create an `auth` collection from the dashboard (**Create Collection** → type
+**Auth**) or via the API:
 
 ```sh
 curl -X POST http://localhost:8989/api/collections \
@@ -19,22 +35,32 @@ curl -X POST http://localhost:8989/api/collections \
   }'
 ```
 
-Setting `create_rule` to `""` makes signup public; leave it unset to keep user creation admin-only. The server injects the system columns (`email`, `password`, `token_key`, `verified`) automatically for auth collections.
+`create_rule: ""` allows public signup. Omit/leave it unset for admin-only user
+creation.
 
-Auth collections get these system-managed columns automatically (the seeded `_superusers` collection has them too):
+Auth collections automatically get these system-managed fields:
 
-- `email` — unique identifier for login
-- `password` — automatically **bcrypt-hashed** on record create
-- `token_key` — random per-user value mixed into JWT secrets (auto-generated)
-- `verified` — email verification flag
+| Field | Meaning |
+|---|---|
+| `email` | Login identifier (unique) |
+| `password` | Automatically bcrypt-hashed; never returned by the API |
+| `token_key` | Per-user secret mixed into token signing; generated automatically |
+| `verified` | Must be `true` to log in |
+| `emailVisibility` | Whether other users can see this email in API responses |
 
-Each auth collection also gets its own random signing secret (`options.authToken.secret`) generated at creation time.
+The `verified` and `token_key` fields are server-managed for non-admin callers:
+public signup cannot self-verify or choose its own token key.
 
 ## Registering users
 
-There is no dedicated registration endpoint yet. The easiest way to create users is **through the admin dashboard**: open the auth collection in the sidebar and use its create-record drawer — enter an email, password, and any custom fields, and toggle **Verified** on. Passwords are hashed automatically on save; unverified users cannot log in.
+### Via the admin dashboard
 
-Via API, create users by POSTing records to the auth collection (as a superuser, or publicly if `create_rule` is `""`):
+Open the auth collection and use **Create record**. Enter an email, password,
+and any custom fields, then toggle **Verified** on.
+
+### Via the API
+
+As an admin (or publicly when `create_rule` is `""`):
 
 ```sh
 curl -X POST http://localhost:8989/api/collections/users/records \
@@ -43,20 +69,15 @@ curl -X POST http://localhost:8989/api/collections/users/records \
   -d '{"data": {"email": "jane@example.com", "password": "secret123", "name": "Jane", "verified": true}}'
 ```
 
-The plaintext `password` you send is hashed before storage; never returned afterwards. For public signup, set the auth collection's `create_rule` to `""` and omit the `Authorization` header and `verified` flag; the account starts unverified. There is no verification flow yet, so an admin must review the account. For non-admin callers, the server always stores `verified = false` and generates `token_key` itself; those fields can only be set by a superuser. (`AppSettings.allowPublicUserRegistration` exists but is not enforced.)
+- Passwords are hashed before storage and never returned.
+- For public signup, omit the `Authorization` header and omit `verified`; the
+  account starts unverified.
+- There is no email-verification endpoint yet; an admin must mark the user
+  verified before first login.
+- The `allowPublicUserRegistration` app setting is not enforced yet — public
+  signup is controlled by the auth collection's `create_rule`.
 
-## Endpoints
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/api/auth/{collection}/login` | Obtain access + refresh tokens |
-| `POST` | `/api/auth/{collection}/auth-refresh` | Rotate tokens (requires bearer token + body) |
-| `POST` | `/api/auth/{collection}/logout` | Revoke the refresh-token family |
-| `GET` | `/api/auth/profile` | Current user from bearer token |
-| `POST` | `/api/auth/{collection}/forget-password` | Email a 6-digit OTP |
-| `POST` | `/api/auth/{collection}/reset-password` | Reset password with OTP |
-
-### Login
+## Logging in
 
 ```sh
 curl -X POST http://localhost:8989/api/auth/users/login \
@@ -75,13 +96,7 @@ Response:
 }
 ```
 
-Access tokens default to 1 hour; collections created through the API get a 5-day `duration` in their options (the seeded `_superusers` collection uses the 1-hour default). Refresh tokens last 7 days.
-
-Login returns `403 Forbidden` if the user's `verified` flag is false.
-
-### Calling authenticated endpoints
-
-Send the access token as a bearer token:
+Use the access token on requests:
 
 ```sh
 curl http://localhost:8989/api/auth/profile \
@@ -92,26 +107,22 @@ curl http://localhost:8989/api/auth/profile \
 { "id": "5f0c...", "email": "jane@example.com" }
 ```
 
-The middleware resolves the collection's secret plus your per-user `token_key`, validates the JWT, and loads your full record so API rules can reference it via `@request.auth.*`. Superuser-only endpoints (collections management, settings) reject any token whose claims are not from `_superusers`.
+Login errors:
 
-### File tokens
+| Status | Meaning |
+|---|---|
+| `401` | Unknown email or wrong password |
+| `403` | User is not verified yet |
 
-Protected file downloads often happen in `<img>` or `<a>` tags, where you cannot
-set an `Authorization` header. Exchange the access token for a short-lived file
-token (`POST /api/files/token`, valid 180 seconds) and pass it as `?token=...` on
-the file URL:
+Access tokens default to 1 hour (auth collections created through the API get a
+5-day duration setting). Refresh tokens last 7 days.
 
-```sh
-curl -X POST http://localhost:8989/api/files/token \
-  -H "Authorization: Bearer <accessToken>"
-```
+## Refreshing tokens
 
-File tokens only unlock file downloads — they cannot authenticate normal API
-requests. See [Files & uploads](files-and-uploads.md#protected-files).
-
-### Refreshing tokens
-
-Refresh uses **rotation with reuse detection**: every refresh invalidates the old token and issues a new pair; reusing an already-rotated token revokes the whole session family. A short grace window tolerates concurrent refreshes.
+Refresh tokens rotate with reuse detection: each refresh returns a new
+`accessToken` + `refreshToken` and invalidates the old refresh token. Reusing an
+old rotated token revokes the whole session family (a short grace window allows
+concurrent refreshes).
 
 ```sh
 curl -X POST http://localhost:8989/api/auth/users/auth-refresh \
@@ -120,11 +131,11 @@ curl -X POST http://localhost:8989/api/auth/users/auth-refresh \
   -d '{"refreshToken": "<refreshToken>"}'
 ```
 
-Response: a fresh `{ "tokens": { "accessToken", "refreshToken" } }`.
+Response: a new `{ "tokens": { "accessToken", "refreshToken" } }`.
 
-### Logout
+## Logging out
 
-Revokes the entire refresh-token family for that session:
+Revokes the refresh-token family for that session:
 
 ```sh
 curl -X POST http://localhost:8989/api/auth/users/logout \
@@ -136,7 +147,7 @@ curl -X POST http://localhost:8989/api/auth/users/logout \
 
 Requires SMTP to be configured first — see [Settings & email](settings-email.md).
 
-1. Request a reset — sends a templated email containing a 6-digit one-time code (valid 5 minutes):
+1. Request a reset code (emailed, 6 digits, valid 5 minutes):
 
    ```sh
    curl -X POST http://localhost:8989/api/auth/users/forget-password \
@@ -144,7 +155,7 @@ Requires SMTP to be configured first — see [Settings & email](settings-email.m
      -d '{"email": "jane@example.com"}'
    ```
 
-2. Reset with the OTP:
+2. Submit the code and new password:
 
    ```sh
    curl -X POST http://localhost:8989/api/auth/users/reset-password \
@@ -152,26 +163,48 @@ Requires SMTP to be configured first — see [Settings & email](settings-email.m
      -d '{"email": "jane@example.com", "otp": 123456, "new_pwd": "new-secret"}'
    ```
 
-OTPs are stored HMAC-hashed server-side. Templates for these emails are editable under `/api/settings/email-templates` with variables like `{{otp}}`, `{{link}}`, `{{name}}`, `{{app_name}}` (see [Settings & email](settings-email.md)).
+Reset emails use editable templates (`{{otp}}`, `{{name}}`, `{{app_name}}`,
+`{{link}}`, …) — see [Settings & email](settings-email.md#email-templates).
 
-## Superusers
+## File tokens
 
-- The `_superusers` collection is created by migrations; missing `[[initial_users]]` entries are created at boot (existing emails are left untouched).
-- Its credentials come from `[[initial_users]]` in `crabbase.toml`; passwords can reference environment variables with `$`, e.g. `$ADMIN_PASSWORD`.
-- Log in against it like any auth collection (this is exactly what the dashboard's login page does):
+For downloads in browser tags (`<img>`, `<a>`, etc.) where custom headers are not
+possible, exchange your access token for a file token valid for 180 seconds:
+
+```sh
+curl -X POST http://localhost:8989/api/files/token \
+  -H "Authorization: Bearer <accessToken>"
+```
+
+Pass the returned token as `?token=...` on file URLs. File tokens only unlock
+file downloads; they cannot call other API endpoints. See
+[Files & uploads → Protected files](files-and-uploads.md#protected-files).
+
+## Superusers (admin access)
+
+- The `_superusers` collection is built in.
+- Accounts are created at startup from `[[initial_users]]` in `crabbase.toml`;
+  existing emails are not overwritten later.
+- Log in through the same endpoint:
 
   ```sh
   curl -X POST http://localhost:8989/api/auth/_superusers/login \
     -H 'Content-Type: application/json' \
-    -d '{"email": "admin@crabbase.local", "password": "..."}'
+    -d '{"email":"admin@crabbase.local", "password":"..."}'
   ```
 
-- Only `_superusers` tokens pass the admin guard on `/api/collections*` and `/api/settings*`.
-- The admin dashboard logs in against this same endpoint.
+- Superuser tokens bypass collection rules and are required for collection
+  management, settings, backups, crons, jobs, logs, and the realtime wildcard
+  stream.
+- The dashboard logs in through the same endpoint.
 
 ## Security notes
 
-- Passwords: bcrypt.
-- Tokens: HS256 JWTs; the effective secret is `{collection secret}-{user token_key}`, so changing a user's `token_key` invalidates their existing tokens.
-- Refresh tokens are persisted hashed in `_refresh_tokens` with family tracking and expiry cleanup indexes.
-- While evolving, note: the seeded `_superusers` secret in migration `00001` is a hardcoded placeholder worth rotating in production.
+- Passwords are stored with bcrypt.
+- Tokens are signed JWTs tied to the user's `token_key`; changing a user's
+  `token_key` invalidates their existing tokens.
+- Refresh tokens are stored hashed with expiry tracking.
+- Use HTTPS in production. Change the default superuser password and review the
+  security notes in [Getting started](getting-started.md#production-checklist),
+  [Realtime](realtime.md#production-deployment-checklist), and
+  [Logging](logging.md#production-checklist).

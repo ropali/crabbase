@@ -266,8 +266,8 @@ are shown.
 [realtime]
 enabled = true              # false stops API writes from publishing realtime events
 max_connections = 10000     # max concurrent streams per server
-broadcast_capacity = 1024   # internal buffering limit (higher = tolerates larger bursts before resync)
-max_queue_depth = 256       # per-client buffering limit (higher = tolerates slower clients before resync)
+broadcast_capacity = 1024   # burst tolerance before slow clients receive resync
+max_queue_depth = 256       # per-client buffering before resync/close
 heartbeat_secs = 15         # keepalive interval
 retention_days = 3          # how long missed events remain available for replay
 ```

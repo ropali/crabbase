@@ -1,184 +1,254 @@
 # Backups & cron jobs
 
-Crabbase runs one durable Postgres job queue. Crons are producers that enqueue
-jobs; a backup is one job handler. There is no Redis and no external cron.
+Crabbase has a built-in job queue and scheduler — no Redis and no external cron
+needed. Jobs run inside the Crabbase binary (`serve` and `admin` start them by
+default; `crabbase worker` runs only the background runtime). Backups are a
+built-in job.
 
-## How it fits together
+You can manage everything from the dashboard (**Settings → Backups**,
+**Settings → Crons**, **Jobs**, **Backups**) or the admin API below.
 
-```
-_crons ──dispatch──▶ _jobs ──claim──▶ worker (registry) ──▶ handler
-  ▲                                                          │
-  └──────────────── last_status / next_run ◀─────────────────┘
-```
-
-- Schedules live in `_crons` and are seeded by migration `00006`.
-- Work lives in `_jobs`, claimed with `FOR UPDATE SKIP LOCKED` and a lease.
-- Backup artifacts are catalogued in `_backups`.
-- The scheduler and worker run inside the binary by default. `crabbase worker`
-  runs only the runtime, no HTTP server.
-
-Built-in handlers: `backup.create`, `backups.prune`, `logs.cleanup`,
-`jobs.cleanup`, `otp.cleanup`, `db.vacuum`.
-
-`jobs.cleanup` runs daily at 03:30 UTC with `{"olderThanDays": 30}`. It
-deletes `succeeded`, `failed`, and `cancelled` job rows older than the window,
-including their payload/result JSON. Queued and running jobs are never touched,
-and recent failures stay inspectable. Edit the cron row to change the window.
-
-`otp.cleanup` runs every 15 minutes. Besides expired `_otps` rows it also
-deletes expired `_refresh_tokens`, in batches of 1,000. It only removes expired
-rows that have no children: `parent_id` is `ON DELETE CASCADE`, and rotation
-gives each new token a fresh expiry while the consumed parent keeps its old
-one. Deleting an expired ancestor would therefore cascade into refresh tokens
-that are still valid and log users out early, so expired chains drain from the
-leaf end across batches.
-
-## Configuration
-
-Backup and job runtime settings live in the `_settings` table as JSON, not in
-`crabbase.toml`. They can be read and updated from the admin API:
+All endpoints in this guide require a **superuser** bearer token:
 
 ```sh
-# Read
-curl http://localhost:8989/api/settings/backups -H "Authorization: Bearer $TOKEN"
-curl http://localhost:8989/api/settings/jobs    -H "Authorization: Bearer $TOKEN"
+TOKEN=$(curl -s -X POST http://localhost:8989/api/auth/_superusers/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@crabbase.local","password":"admin123"}' \
+  | jq -r .tokens.accessToken)
+```
 
-# Update (admin only)
+## Built-in scheduled tasks
+
+Schedules use UTC. Times shown are defaults.
+
+| Name | What it does | Default schedule | Enabled |
+|---|---|---|---|
+| `db.backup` | Creates a database backup (`backup.create`) | Daily 02:00 | No — enable it |
+| `backups.prune` | Deletes old backups, keeping the newest successful one (`keepDays: 14`) | Daily 04:00 | Yes |
+| `logs.cleanup` | Deletes audit log rows older than `olderThanDays: 30` | Daily 03:00 | Yes |
+| `jobs.cleanup` | Deletes finished/failed job rows older than `olderThanDays: 7` | Daily 03:30 | Yes |
+| `otp.cleanup` | Deletes expired one-time codes and refresh tokens | Every 15 min | Yes |
+| `db.vacuum` | Runs `VACUUM (ANALYZE)` | Sunday 05:00 | Yes |
+| `realtime.maintenance` | Maintains realtime event retention | Hourly | Yes |
+
+You can inspect and change schedules under **Settings → Crons** or
+`GET/PATCH /api/crons`.
+
+---
+
+## Backups
+
+### Prerequisites
+
+- `pg_dump` must be installed on the machine running Crabbase, matching your
+  PostgreSQL server's major version (e.g. `postgresql-client-16`). Startup
+  checks this and refuses to start with a clear error if it is missing or too
+  old.
+- Choose where backups are stored:
+  - **Local disk** (default: `./backups`): needs enough free space and
+    persistence (a Docker volume or host mount).
+  - **S3-compatible storage**: configure **Settings → Storage** first, then set
+    `storageType: "s3"` in backup settings.
+
+### Backup settings
+
+Read current settings:
+
+```sh
+curl http://localhost:8989/api/settings/backups -H "Authorization: Bearer $TOKEN"
+```
+
+Defaults (partial JSON is valid; missing keys keep defaults):
+
+```json
+{
+  "enabled": true,
+  "dir": "./backups",
+  "storageType": "local",
+  "pgDumpPath": "pg_dump",
+  "retentionDays": 14,
+  "maxConcurrent": 1,
+  "dumpSchema": false,
+  "schema": "crabbase"
+}
+```
+
+Update:
+
+```sh
 curl -X POST http://localhost:8989/api/settings/backups \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{
     "enabled": true,
+    "storageType": "local",
     "dir": "./backups",
-    "pgDumpPath": "pg_dump",
     "retentionDays": 14,
-    "maxConcurrent": 1,
-    "dumpSchema": false,
-    "schema": "crabbase"
-  }'
-
-curl -X POST http://localhost:8989/api/settings/jobs \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{
-    "enabled": true,
-    "worker": true,
-    "scheduler": true,
-    "tickSeconds": 30,
-    "leaseSeconds": 900,
-    "concurrency": 1
+    "maxConcurrent": 1
   }'
 ```
 
-Missing keys fall back to the defaults shown above, so a partial JSON object is
-valid. `storageType` selects where completed dumps are kept: `"local"` (the
-default) or `"s3"` (uploaded through the storage backend configured under
-Settings → Storage). Older settings with `"cloud"` are read as `"s3"` and are
-rewritten to the canonical value on save.
+- `storageType`: `"local"` or `"s3"`. Old `"cloud"` values are treated as `"s3"`.
+- Backup settings are read at the start of each backup/prune job, so changes
+  apply to the next run.
+- Set `dumpSchema: true` to dump only the configured `schema` instead of the
+  whole database.
+- `enabled: false` makes backup jobs fail with a clear "backups disabled"
+  message; scheduled backups are additionally controlled by the `db.backup`
+  cron being enabled.
 
-`pg_dump` is required for backups; install `postgresql-client` matching
-the server major version. Startup preflight fails with an actionable message if
-the binary is missing or too old.
+### Taking and managing backups
 
-`backups` settings are read at the start of every backup/prune job, so changes
-take effect on the next run. `jobs` settings (enabled, worker, scheduler, tick,
-lease, concurrency) are read at process start; restart the process to apply
-changes to those.
+Enable scheduled backups (dashboard or API):
 
-On API-only replicas set `worker` and `scheduler` to `false` in the `jobs`
-setting. On a dedicated worker set both to `true` and raise `concurrency` as
-needed.
+```sh
+# Find the cron id, then enable it (PATCH accepts schedule/enabled)
+curl http://localhost:8989/api/crons -H "Authorization: Bearer $TOKEN"
+curl -X PATCH http://localhost:8989/api/crons/<cron-id> \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"enabled": true, "schedule": "0 2 * * *"}'
+```
 
-## Schedule semantics
+Run a backup immediately:
 
-- All times are UTC. `next_run` is computed from database time.
-- Missed runs collapse: a process down at 02:00 starts with the next 02:00, not
-  a burst of catch-up backups.
-- Overlap is skipped. The partial unique index `uq_jobs_active_cron` allows one
-  queued/running job per cron. A manual "run now" while a run is active returns
-  `409 Conflict`.
-- `db.backup` is seeded disabled. Enable it from **Settings → Backups** or
-  **Settings → Crons**.
+```sh
+curl -X POST http://localhost:8989/api/backups \
+  -H "Authorization: Bearer $TOKEN"
+```
 
-## API
-
-All routes are admin-only (`_superusers`).
+This returns `202 Accepted` and queues a `backup.create` job. Track progress via
+the returned job or `GET /api/backups`.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/backups` | paginated catalog |
-| `POST` | `/api/backups` | `202`, enqueues `backup.create` |
-| `GET` | `/api/backups/{id}/download` | streamed; `409` until completed |
-| `DELETE` | `/api/backups/{id}` | deletes row, then artifact |
-| `GET` | `/api/crons` | schedules + `nextRun` / `lastStatus` |
-| `PATCH` | `/api/crons/{id}` | validates expression, recomputes `nextRun` |
-| `POST` | `/api/crons/{id}/run` | `409` if already queued/running |
-| `GET` | `/api/jobs` | filters: `status`, `kind` |
-| `GET` | `/api/jobs/{id}` | includes `lastError` |
+| `GET` | `/api/backups` | Paginated backup catalog |
+| `POST` | `/api/backups` | Queue a manual backup (`202`) |
+| `GET` | `/api/backups/{id}/download` | Download the dump; `409` until completed |
+| `DELETE` | `/api/backups/{id}` | Delete the backup record, then the file |
 
-## Retention policy
+### Retention policy
 
-`backups.prune` runs daily at 04:00 UTC with `{"keepDays": 14}`. It deletes
-completed backups older than the window **except the newest successful one**.
-Rows are deleted before files. An orphan file is recoverable; a row pointing at
-a missing file is not.
+`backups.prune` runs daily at 04:00 UTC (`keepDays: 14` by default). It deletes
+completed backups older than the window **except the newest successful backup**,
+so you never prune your only good copy. Records are deleted before files.
 
-`jobs.cleanup` runs daily at 03:30 UTC with `{"olderThanDays": 30}`. It deletes
-only terminal (`succeeded`/`failed`/`cancelled`) jobs older than the window, so
-the queue table does not accumulate payload and result JSON forever. Recent
-failures remain visible.
+Backups contain the entire database — including password hashes and secret
+settings. Store them encrypted/access-controlled and treat downloads as
+sensitive.
 
-For a stricter policy (grandfather-father-son), implement it in SQL over
-`_backups` using `created` buckets and always keep the newest completed backup.
+---
 
-## Restore runbook (manual, never in place)
+## Restoring a backup
 
-Restoring over a live database from the dashboard is deliberately unsupported.
+Restoring over a live database from the dashboard is intentionally unsupported.
+Restore into a fresh database, validate it, then point Crabbase at it.
 
 ```bash
-# 1. Inspect the archive.
+# 1. Download the backup file from Backups in the dashboard or via
+#    GET /api/backups/{id}/download, then inspect it:
 pg_restore --list backups/crabbase-20261030T020000Z-<id>.dump
 
-# 2. Restore into a scratch database.
+# 2. Restore into a scratch database:
 createdb -h localhost -U postgres crabbase_restore
 pg_restore -h localhost -U postgres -d crabbase_restore \
   --no-owner --no-privileges --exit-on-error \
   backups/crabbase-20261030T020000Z-<id>.dump
 
-# 3. Validate.
-psql -h localhost -U postgres -d crabbase_restore -c \
-  "SELECT max(version) FROM _sqlx_migrations;"
+# 3. Check the restore:
 psql -h localhost -U postgres -d crabbase_restore -c \
   "SELECT count(*) FROM _collections;"
 psql -h localhost -U postgres -d crabbase_restore -c \
   "SELECT count(*) FROM _superusers;"
 
-# 4. Stop Crabbase, point DATABASE_URL at crabbase_restore (or rename the
-#    databases), then start Crabbase. Never pg_restore --clean over a live DB.
+# 4. Stop Crabbase, update [database] in crabbase.toml to use crabbase_restore
+#    (or rename the databases), then start Crabbase again.
 ```
 
-If the dump was schema-scoped (`dump_schema = true`), add `--schema=crabbase`
-to `pg_restore`.
+- Never run `pg_restore --clean` against a live Crabbase database.
+- If the dump was schema-scoped (`dumpSchema: true`), add `--schema=crabbase`
+  (or your configured schema) to `pg_restore`.
+- Keep a copy of the old database until you have verified the restored one.
+
+---
+
+## Cron schedules and jobs
+
+### Schedules
+
+- All schedules are 5-field cron expressions in **UTC** (`minute hour day month weekday`).
+- A schedule is computed from database time; missed runs are skipped (no burst
+  of catch-up jobs after downtime).
+- Only one queued/running job is allowed per cron at a time; a "Run now" while
+  one is active returns `409 Conflict`.
+
+### Cron API
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/crons` | List schedules with `nextRun`, `lastStatus`, `lastError` |
+| `PATCH` | `/api/crons/{id}` | Update `schedule` and/or `enabled`; invalid expressions return `400` |
+| `POST` | `/api/crons/{id}/run` | Queue immediately (`202`); `409` if already queued/running |
+
+### Jobs API
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/api/jobs?status=failed&kind=backup.create` | List/filter jobs |
+| `GET` | `/api/jobs/{id}` | Job details, including `lastError` |
+
+### Job runtime settings
+
+Job runtime settings are stored in the database and read at **process start** —
+restart Crabbase after changing them:
+
+```sh
+curl http://localhost:8989/api/settings/jobs -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "enabled": true,
+  "worker": true,
+  "scheduler": true,
+  "tickSeconds": 30,
+  "leaseSeconds": 900,
+  "concurrency": 1
+}
+```
+
+Save changes with `POST /api/settings/jobs` using the same shape.
+
+- **API replicas:** on public `serve` instances, set `worker: false` and
+  `scheduler: false` if you run a dedicated worker; keep them `true` on one
+  instance or run `crabbase worker`.
+- **Dedicated worker:** start `crabbase worker --config crabbase.toml` and raise
+  `concurrency` as needed. `pg_dump` is I/O-heavy — don't over-subscribe it.
+- Besides expired OTPs, `otp.cleanup` also removes expired refresh tokens in
+  batches without invalidating still-valid child tokens.
+- `jobs.cleanup` never deletes queued/running jobs and only removes terminal
+  (`succeeded`/`failed`/`cancelled`) rows older than `olderThanDays`.
+
+---
 
 ## Operations
 
-Stuck job:
+### Check queue health
+
+Use the dashboard (Jobs page) or the API:
+
+```sh
+curl "http://localhost:8989/api/jobs?status=failed" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+If you need to inspect the database directly:
 
 ```sql
-SELECT id, kind, status, attempts, locked_by, locked_until, last_error
+-- Running jobs whose lease expired (the reaper will requeue these automatically)
+SELECT id, kind, attempts, locked_by, locked_until, last_error
 FROM _jobs
 WHERE status = 'running' AND locked_until < now();
-```
 
-The reaper will requeue it after the lease expires. To force it:
-
-```sql
-UPDATE _jobs
-SET status = 'queued', locked_by = NULL, locked_until = NULL, run_at = now()
-WHERE id = '<uuid>';
-```
-
-Queue health:
-
-```sql
+-- Queue summary
 SELECT
     count(*) FILTER (WHERE status = 'queued')    AS queued,
     count(*) FILTER (WHERE status = 'running')   AS running,
@@ -187,16 +257,39 @@ SELECT
 FROM _jobs;
 ```
 
-Alert when `oldest_queued` is older than 5 minutes, failed jobs are increasing,
-or the last successful backup is older than twice the backup interval.
+To force a stuck job back into the queue:
 
-## Scaling notes
+```sql
+UPDATE _jobs
+SET status = 'queued', locked_by = NULL, locked_until = NULL, run_at = now()
+WHERE id = '<uuid>';
+```
 
-- Run multiple schedulers and workers safely: row locks, a unique `dedupe_key`,
-  and the `locked_by` fencing token prevent duplicate execution.
-- `pg_dump` is I/O heavy. Move the worker to its own process/deployment before
-  raising concurrency.
-- S3 backups are downloaded and pruned through the configured storage backend,
-  so any worker or API replica can serve them. Local backups still depend on the
-  dump file being present on the node handling the request; use a shared volume
-  or S3 storage before relying on downloads across replicas.
+Alert on: oldest queued job older than 5 minutes, increasing failed jobs, or no
+successful backup for more than twice the backup interval.
+
+### Scaling multiple instances
+
+- Running multiple schedulers/workers is safe: jobs are claimed atomically, and
+  cron dispatch is deduplicated.
+- Local backups depend on the dump file being on the node serving a download.
+  Use S3 storage or a shared volume if downloads should work from any replica.
+- S3 backups can be downloaded and pruned from any replica with the same storage
+  configuration.
+
+### Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Startup fails on `pg_dump` preflight | Install `postgresql-client` matching the Postgres server major version (or set `pgDumpPath`) |
+| Backup job fails with "backups are disabled" | `enabled` is false in backup settings |
+| Manual backup does nothing | Enable `db.backup` / check `GET /api/crons` and job result for errors |
+| Download returns `409` | The backup is still running or failed; check `GET /api/backups/{id}` / job error |
+| `403` on backup/cron/job endpoints | You need a superuser token (`_superusers`) |
+| Cron doesn't run | Check `jobs.enabled`, `worker`, and `scheduler` settings, then restart the process |
+
+## Related docs
+
+- [Settings & email](settings-email.md)
+- [Logging](logging.md) — audit logs and `logs.cleanup`
+- [Realtime (SSE)](realtime.md) — realtime maintenance and retention

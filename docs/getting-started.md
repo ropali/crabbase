@@ -1,161 +1,276 @@
 # Getting started
 
-This guide gets Crabbase running locally so you can use it as a ready-made backend — no custom REST code required. The only required external service is a PostgreSQL server (yours): everything else — API, admin dashboard, migrations — ships inside the single binary.
+Crabbase is a self-hosted backend you run next to your PostgreSQL database. One
+binary gives you:
 
-> **Evolving project:** flag names, defaults, and response shapes may change between versions. The Swagger UI (`GET /api/docs`) and OpenAPI spec (`GET /api/openapi.json`) are available in debug builds only; release builds exclude them.
+- a REST API generated from collections you define
+- JWT authentication and per-collection access rules
+- file uploads (local disk or S3-compatible storage)
+- realtime record changes over SSE
+- an admin dashboard
+- backups, cron jobs, and audit logging
 
-## Prerequisites
+You do **not** need to write backend code or edit config files for every
+collection — almost everything is managed in the dashboard.
 
-- **Rust** (stable toolchain) — <https://rustup.rs>
-- **PostgreSQL 14+** running locally or reachable via network
-- `psql` (optional — only the helper scripts use it)
+## What you need
 
-The dashboard's compiled JS/WASM assets are build artifacts (only the HTML shell is committed), so a fresh checkout must build them once with [Trunk](https://trunkrs.dev) and the `wasm32-unknown-unknown` target:
+1. **PostgreSQL 14+** — local, Docker, or a managed service (RDS, Neon,
+   Supabase, Cloud SQL, …). Crabbase creates its tables automatically in a
+   configured database/schema, but **does not create the database itself**.
+2. **The Crabbase binary** — download a release for your OS/architecture, or
+   [build from source](#building-from-source).
+3. A browser for the dashboard (optional — everything is also available over
+   the REST API).
+
+---
+
+## 1. Download Crabbase
+
+Download the latest release archive for your platform from
+<https://github.com/ropali/crabbase/releases/latest>:
 
 ```sh
-cd crates/admin-ui && trunk build
+mkdir crabbase && cd crabbase
+# Extract the archive matching your OS/architecture, e.g.:
+tar -xzf ~/Downloads/crabbase-v0.1.0-x86_64-unknown-linux-gnu.tar.gz --strip-components=1
 ```
 
-`make release` does this automatically. The API-only `serve` command never needs the dashboard assets.
-
-## Configuration
-
-Crabbase is configured with a **TOML file** — default `crabbase.toml` in the working directory. Pass `--config <path>` to either subcommand to use a different file. Start from the example:
+The extracted folder contains the `crabbase` binary, `README.md`, `LICENSE`,
+and `example.crabbase.toml`. Create your config:
 
 ```sh
 cp example.crabbase.toml crabbase.toml
 ```
+
+## 2. Prepare PostgreSQL
+
+Create a database for Crabbase if you don't have one:
+
+```sh
+createdb -h localhost -U postgres crabbase
+```
+
+Need a quick local PostgreSQL for testing? Start one with Docker:
+
+```sh
+docker run -d --name crabbase-postgres \
+  -e POSTGRES_USER=postgres \
+  -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=crabbase \
+  -p 5432:5432 postgres:16-alpine
+```
+
+For production, point Crabbase at your managed or self-hosted PostgreSQL and
+use a dedicated user/database. The database user needs permission to create
+tables (migrations run on startup).
+
+## 3. Configure `crabbase.toml`
+
+A minimal config looks like this:
 
 ```toml
 [database]
 host = "localhost"
 port = 5432
 user = "postgres"
-password = "postgres"   # prefix with $ to load from an env var, e.g. $DB_PASSWORD
+password = "postgres"   # or "$DB_PASSWORD" to read from an environment variable
 database = "crabbase"
-schema = "crabbase"
+schema = "crabbase"     # tables are created in this schema
 max_connections = 10
 
 [server]
 host = "0.0.0.0"
 port = 8989
-max_request_body_mb = 100   # request-body cap in MiB; default 100
-# Browser origins allowed to call the API cross-origin. Empty (default) allows
-# any origin (`*`). Same-origin requests never need an entry.
-# cors_origins = ["https://app.example.com", "http://localhost:3000"]
+max_request_body_mb = 100
+# cors_origins = ["https://your-frontend.example.com"]
 
 [admin]
 host = "0.0.0.0"
 port = 9898
 
-# Superusers to create if missing on first boot (array of tables)
+# Initial superuser (created on first start if missing)
 [[initial_users]]
 email = "admin@crabbase.local"
 name = "admin"
-password = "admin123"   # or $ADMIN_PASSWORD to pull from env
+password = "admin123"
 ```
 
-**Environment references:** the `password` fields (`[database]` and each `[[initial_users]]` entry) treat a value starting with `$` as an environment variable reference. For example, `password = "$DB_PASSWORD"` reads `DB_PASSWORD` at startup and fails with a clear error if it is unset.
+Important notes:
 
-**Ports and bind addresses:** change `[server].host` / `[server].port` for the API and `[admin].host` / `[admin].port` for the dashboard. There are no `--host`/`--port` flags.
+- **Change the default password** in `[[initial_users]]` before first start (or
+  immediately in the dashboard afterwards). Editing this file later will not
+  update an existing account.
+- A password value starting with `$` is read from the environment, e.g.
+  `password = "$DB_PASSWORD"`.
+- `[server].cors_origins` is an allowlist of browser origins
+  (`https://app.example.com`). Empty means allow any origin (`*`) — fine for
+  local development, not for production.
+- Optional settings for realtime (`[realtime]`), logging (`[logging]`), and
+  local/S3 storage are documented in their guides; sensible defaults are used
+  if omitted.
 
-**CORS:** `[server].cors_origins` is an optional allowlist of browser origins (`scheme://host[:port]`, no path). When it is empty the API falls back to `Access-Control-Allow-Origin: *` — convenient for development, but any website can then call the API from a visitor's browser. Set it in production:
-
-```toml
-[server]
-cors_origins = ["https://app.example.com", "http://localhost:3000"]
-```
-
-Same-origin requests, including the embedded admin dashboard, do not need an entry. If the dashboard is reverse-proxied under its own domain, add that domain here too. The allowlist permits the usual REST methods and the `Authorization`, `Content-Type`, `Accept`, `Cache-Control`, and `Last-Event-ID` headers; auth uses `Authorization: Bearer` rather than cookies, so credentialed (cookie) CORS is intentionally not enabled.
-
-**Realtime (SSE):** change events are served over SSE at `/api/realtime` in both `serve` and `admin`. Tune connection limits, buffering, heartbeat, and replay retention under `[realtime]`; see [Realtime](realtime.md) for usage, configuration, and production deployment notes.
-
-**Upload size limit:** `[server].max_request_body_mb` caps every request body in MiB, multipart uploads included. The default is 100 MiB; oversized requests get `413 PAYLOAD_TOO_LARGE`. Uploads are streamed through a temporary file, so multi-GB limits also require staging disk space and matching reverse-proxy body-size/timeout settings. See [Files & uploads → Large uploads](files-and-uploads.md#large-uploads).
-
-**Connection pool:** `max_connections` is parsed but not yet applied to the pool.
-
-## Running
-
-Using Make targets:
+## 4. Start Crabbase
 
 ```sh
-make serve                 # API only,        http://0.0.0.0:8989
-make admin                 # Dashboard + API, http://0.0.0.0:9898
+./crabbase admin --config crabbase.toml
 ```
 
-`admin` serves its own API on the admin port (9898); the curl examples below use the standalone `serve` instance on 8989. Run both processes (they share Postgres) if you want both URLs.
+`admin` starts the **dashboard and the full API** on `http://localhost:9898`.
+On startup Crabbase connects to PostgreSQL, runs migrations automatically, and
+creates any missing `[[initial_users]]` accounts.
 
-Or with cargo directly:
+Open <http://localhost:9898> and log in with the admin email/password from your
+config.
+
+> **Separating admin and public API (recommended for production):**
+> run `./crabbase admin` on an internal port for yourself, and one or more
+> `./crabbase serve --config crabbase.toml` instances (port `8989` by default)
+> for your apps. They share the same PostgreSQL database, so changes made in the
+> dashboard are immediately visible to all API instances.
+
+## 5. Create your first collection
+
+In the dashboard:
+
+1. Click **Create Collection** in the sidebar.
+2. Give it a name (e.g. `posts`), choose type **Base**, and add fields like
+   `title` (PlainText) and `body` (RichText).
+3. Save. A database table and REST endpoints now exist for `posts`.
+
+By default, collections are **admin-only**. To let your app read or write
+records, open the collection's **Edit Schema** drawer and set rules:
+
+- `list_rule = ""` → anyone can list records
+- `view_rule = ""` → anyone can read a single record
+- `create_rule = ""` → anyone can create records
+- or write an expression like `owner = @request.auth.id` to restrict by user
+
+See [Collections & records → API rules](collections-and-records.md#api-rules)
+for the full rule language.
+
+## 6. Call the API from your app
+
+The `admin` process serves the API on the same port as the dashboard (`9898`).
+Get an access token and start using the generated endpoints:
 
 ```sh
-cargo run -- serve --config crabbase.toml
-cargo run -- admin --config crabbase.toml
+# Log in as admin
+TOKEN=$(curl -s -X POST http://localhost:9898/api/auth/_superusers/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@crabbase.local","password":"admin123"}' \
+  | jq -r .tokens.accessToken)
+
+# Create a record (as admin; or set create_rule = "" for public writes)
+curl -X POST http://localhost:9898/api/collections/posts/records \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"data":{"title":"Hello","body":"World"}}'
+
+# List records (public if list_rule = "")
+curl http://localhost:9898/api/collections/posts/records
 ```
 
-If this is a fresh checkout, build the dashboard assets first (see above) before using `make admin`.
+If you also run `./crabbase serve`, use `http://localhost:8989` for the same
+endpoints. Your app only needs the base URL, the collection endpoints, and auth
+tokens from `/api/auth/...`.
 
-### The two commands
+## Next steps
 
-| Command | What it serves |
+| I want to… | Read |
 |---|---|
-| `crabbase serve` | The REST API under `/api` |
-| `crabbase admin` | The REST API under `/api` **plus** the embedded admin dashboard SPA at `/` |
+| Define schemas, CRUD records, filter/sort/expand, write rules | [Collections & records](collections-and-records.md) |
+| Add user accounts, login, refresh/logout, password reset | [Authentication](authentication.md) |
+| Upload files and serve them (public or protected) | [Files & uploads](files-and-uploads.md) |
+| Push live record changes to clients over SSE | [Realtime (SSE)](realtime.md) |
+| Configure SMTP, app URL, email templates, storage | [Settings & email](settings-email.md) |
+| Schedule and restore database backups, manage cron jobs | [Backups & cron jobs](backups-and-jobs.md) |
+| Configure console, file, and database audit logs | [Logging](logging.md) |
 
-Both commands run migrations and create any missing `initial_users` superusers before listening. You can run both at once against the same database; in practice `admin` alone gives you everything.
+---
 
-### What happens on boot
+## Production checklist
 
-1. Logging initializes — pretty console logs filtered by `RUST_LOG`; JSON file logs are opt-in via `[logging.file]` (disabled by default, capped at 7 daily files when enabled).
-2. The TOML config is loaded.
-3. A connection pool is created and connectivity is verified (`SELECT 1`) with a helpful error if Postgres is unreachable.
-4. Embedded SQL migrations run automatically — no external migration step needed.
-5. Any missing `[[initial_users]]` superusers are created.
-6. The startup banner is printed.
+Before exposing Crabbase to real users:
 
-## First steps
+- Change the default superuser password and use HTTPS behind a reverse proxy.
+- Set `[server].cors_origins` to your real frontend origins.
+- Back up the database — see [Backups & cron jobs](backups-and-jobs.md).
+- Use S3-compatible storage or a shared volume if you run more than one
+  Crabbase instance, since local uploaded files stay on one node.
+- Review the production notes in [Realtime](realtime.md#production-deployment-checklist),
+  [Files & uploads](files-and-uploads.md#limits-and-caveats), and
+  [Logging](logging.md#production-checklist).
+- Put `admin` on a private network and expose `serve` to public traffic.
+- Use a dedicated PostgreSQL database/user with strong credentials.
 
-1. Open the dashboard at `http://localhost:9898` and log in with the email/password from `[[initial_users]]`.
-2. Create a collection (e.g. `posts`) with a few fields using the **Create Collection** drawer. Collections start with no API rules, so set **List/View** to **Everyone (public)** in the **Edit Schema** drawer if you want unauthenticated reads.
-3. Your API is live immediately:
+---
 
-```sh
-curl http://localhost:8989/api/collections/posts/records
-```
+## Configuration reference
 
-4. In a debug build, explore the generated API interactively at `http://localhost:9898/api/docs`.
-
-The dashboard can run **separately** from your public API server — both keep application state in Postgres (use S3-compatible storage or a shared volume if you run multiple instances with local file storage). A common setup is one `crabbase admin` process on an internal host/port for you, and one or more `crabbase serve` processes facing users; they all share the same database, so changes made in the dashboard are instantly live on every API instance.
-
-From here, everything (collections, records, user creation, schemas, rules, settings) can be managed through the UI — see [Collections & records](collections-and-records.md) and [Authentication](authentication.md) for the UI walkthroughs plus their REST equivalents.
-
-## Makefile reference
-
-| Target | Purpose |
+| Section | Common options |
 |---|---|
-| `make build` | Debug build |
-| `make validate` | `cargo check && cargo build` |
-| `make run` | Run `serve` with `crabbase.toml` |
-| `make serve` | Start API server |
-| `make admin` | Start admin dashboard + API |
-| `make test` | Full suite: unit + DB + HTTP API (needs Postgres) |
-| `make test-unit` | Unit tests only (no database) |
-| `make test-db` | DB repository tests |
-| `make test-integration` | HTTP API integration tests |
-| `make test suite=records` | One API test suite (`records`, `rules`, `auth`, `validation`, `types`, `settings`, ...) |
-| `make test-matrix` | Run all suites and print the feature matrix (`no-run=1` to skip execution) |
-| `make test-raw` | Raw `cargo test --workspace` with full output |
-| `make watch` | Auto-reload dev loop via bacon (`serve`) |
-| `make watch-admin` | Auto-reload dev loop via bacon (`admin`) |
-| `make watch-fe` | Trunk dev server for the admin UI |
-| `make release` | Build admin UI (`trunk build --release`) then release binary |
-| `make db-drop` | Drop Crabbase tables (add `force=1` to confirm) |
+| `[database]` | `host`, `port`, `user`, `password`, `database`, `schema`, `max_connections` |
+| `[server]` | `host`, `port` (API), `max_request_body_mb`, `cors_origins` |
+| `[admin]` | `host`, `port` (dashboard + API) |
+| `[[initial_users]]` | `email`, `name`, `password` (created on startup if missing) |
+| `[realtime]` | `enabled`, `max_connections`, `max_queue_depth`, `broadcast_capacity`, `heartbeat_secs`, `retention_days` — see [Realtime](realtime.md#configuration) |
+| `[logging.file]` | `enabled`, `dir`, `max_files` — see [Logging](logging.md#json-file-logging) |
+| `[logging.database]` | `enabled`, connection info, `min_level` — see [Logging](logging.md#database-audit-logging) |
+
+Environment variables: any `password` starting with `$` is read from the
+environment at startup (startup fails clearly if unset). Logging verbosity for
+console output is controlled by `RUST_LOG` (default `info`).
 
 ## Troubleshooting
 
-- **Config file not found / invalid TOML** — check the path passed to `--config` and the `[database]`, `[server]`, and `[admin]` sections.
-- **`env variable ... not set`** — a `$VAR` reference in a password field points at an unset environment variable.
-- **Cannot connect to Postgres** — verify the `[database]` host/port/user/password/database and that the server is running.
-- **Port already in use** — change `[server].port` or `[admin].port` in `crabbase.toml`.
-- **Dashboard is blank / assets 404** — build the dashboard with `cd crates/admin-ui && trunk build` (or `make release`).
-- **`/api/docs` returns 404** — Swagger/OpenAPI are excluded from release builds; run a debug build.
-- **Login fails** — use the email/password configured in `[[initial_users]]` (or the environment variable it references); editing that file does not update an account created earlier.
+| Problem | Check |
+|---|---|
+| `Cannot connect to Postgres` | Host/port/user/password/database in `[database]`; database exists and PostgreSQL is running |
+| `env variable ... not set` | A `$VAR` password reference points at an unset environment variable |
+| Config error about invalid TOML / missing sections | `[database]`, `[server]`, and `[admin]` are required |
+| Port already in use | Change `[server].port` or `[admin].port` |
+| Login fails | Use the `[[initial_users]]` credentials; changing config later does not update existing users |
+| Browser can't call API cross-origin | Add your frontend origin to `[server].cors_origins` |
+| `413 PAYLOAD_TOO_LARGE` | Increase `[server].max_request_body_mb` and check proxy limits |
+| Dashboard/API docs missing | `/api/docs` is debug-only; release binaries include the dashboard |
+
+---
+
+## Building from source
+
+This section is for contributors who want to compile Crabbase themselves.
+Release binaries do not require these tools.
+
+Prerequisites: Rust (stable), [Trunk](https://trunkrs.dev) with the
+`wasm32-unknown-unknown` target, and PostgreSQL 14+.
+
+```sh
+git clone https://github.com/ropali/crabbase.git
+cd crabbase
+
+rustup target add wasm32-unknown-unknown
+cargo install trunk
+
+# Build the admin UI assets once (not needed for API-only `serve`)
+cd crates/admin-ui && trunk build --release && cd ../..
+
+# Run the dashboard + API
+cargo run -- admin --config crabbase.toml
+
+# Or API-only
+cargo run -- serve --config crabbase.toml
+```
+
+Common development commands:
+
+```sh
+make build             # debug build
+make admin             # run dashboard + API
+make serve             # run API only
+make test              # unit + DB + realtime + HTTP API tests (needs Postgres)
+make test-unit         # fast unit tests, no database
+make test-raw          # raw cargo test --workspace
+make release           # build dashboard + release binary
+```
+
+See the repository `README.md` for the full development and testing reference.

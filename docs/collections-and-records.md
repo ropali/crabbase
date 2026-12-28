@@ -1,64 +1,74 @@
 # Collections & records
 
-Collections are the heart of Crabbase. A collection is a real PostgreSQL table that you define at runtime — and the moment it exists, a full REST CRUD surface is generated for it at `/api/collections/{name}/records`. This is how you build a backend without writing any API code.
+A **collection** is a database table you define at runtime. Creating a collection
+immediately gives you REST endpoints for creating, listing, updating, filtering,
+expanding, and deleting its records — no backend code required.
 
-## The easy way: the admin dashboard
+You can manage everything from the admin dashboard (`crabbase admin`,
+`http://localhost:9898`) or through the REST API below. The dashboard calls the
+same endpoints; use whichever fits your workflow.
 
-Everything in this document can be done from the admin dashboard (`crabbase admin`, default `http://localhost:9898`) — no curl required:
+> **All `curl` examples need an admin token.** Get one with:
 
-| Task | Where in the UI |
-|---|---|
-| Create a collection (name, type, fields, indexes) | **Create Collection** drawer in the sidebar |
-| Add/remove/retype fields after creation | Collection's **Edit Schema** drawer |
-| Set API rules | Same edit drawer (rule fields per operation) |
-| Browse / create / edit / delete records | Collection's data page |
-| Delete all records | Data page → truncate |
-| Delete a collection | Edit drawer |
+```sh
+TOKEN=$(curl -s -X POST http://localhost:8989/api/auth/_superusers/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@crabbase.local","password":"admin123"}' \
+  | jq -r .tokens.accessToken)
+```
 
-The dashboard talks to the exact same REST endpoints documented below — use whichever fits your workflow (clicks for day-to-day work, API for automation/CI).
+The dashboard equivalent of every task in this guide is available in the UI:
+**Create Collection** drawer, collection **Edit Schema** drawer, and the
+collection's data page.
 
-Collection management requires a **superuser** login (dashboard) or superuser JWT (API). Record access is controlled per operation by API rules: with no rule set, only superusers are allowed. Set list/view to `""` (public) after creating a collection if you want unauthenticated reads.
+---
 
 ## Endpoints
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `GET` | `/api/collections?page=1&per_page=20` | superuser | List collections |
-| `POST` | `/api/collections` | superuser | Create collection (creates the table) |
-| `GET` | `/api/collections/{name}` | superuser | Get one collection |
-| `PATCH` | `/api/collections/{name}` | superuser | Update schema / rename / set rules |
-| `DELETE` | `/api/collections/{name}` | superuser | Delete collection **and drop its table** |
-| `POST` | `/api/collections/{name}/truncate` | superuser | Delete all records |
-| `GET` | `/api/collections/{name}/records?page=1&per_page=20&filter=&expand=` | rules apply | List records (with pagination, dynamic filtering, & relation expansion) |
-| `POST` | `/api/collections/{name}/records` | rules apply* | Create record |
-| `GET` | `/api/collections/{name}/records/{id}?expand=` | rules apply* | Get record (with optional relation expansion; `view_rule` enforced) |
-| `PATCH` | `/api/collections/{name}/records/{id}` | rules apply* | Update record |
-| `DELETE` | `/api/collections/{name}/records/{id}` | rules apply* | Delete record |
+Collection management endpoints require a **superuser** token. Record endpoints
+enforce your collection's access rules (see [API rules](#api-rules)).
 
-\* Record endpoints enforce collection rules: `list_rule` on list, `view_rule` on single-record fetch and relation expansion, `create_rule` on create/upload, and `delete_rule` on delete. `update_rule` rejects non-admins when it is null, but expressions are not applied to rows yet (an empty string allows all non-admins). See [API rules](#api-rules).
+| Method | Path | Who | Description |
+|---|---|---|---|
+| `GET` | `/api/collections?page=1&per_page=20` | admin | List collections |
+| `POST` | `/api/collections` | admin | Create collection (creates its table) |
+| `GET` | `/api/collections/{name}` | admin | Get a collection |
+| `PATCH` | `/api/collections/{name}` | admin | Update schema, rename, or change rules |
+| `DELETE` | `/api/collections/{name}` | admin | Delete collection **and all its data** |
+| `POST` | `/api/collections/{name}/truncate` | admin | Delete all records in the collection |
+| `GET` | `/api/collections/{name}/records` | rules | List/search records |
+| `POST` | `/api/collections/{name}/records` | rules | Create a record |
+| `GET` | `/api/collections/{name}/records/{id}` | rules | Get one record |
+| `PATCH` | `/api/collections/{name}/records/{id}` | rules | Update a record |
+| `DELETE` | `/api/collections/{name}/records/{id}` | rules | Delete a record |
+
+**Record query parameters**
+
+| Param | Example | Description |
+|---|---|---|
+| `page` | `page=2` | Page number (default 1) |
+| `per_page` | `per_page=20` | Page size, 1–100 (default 20) |
+| `filter` | `filter=status='active'` | Dynamic filter expression (see [Filtering](#filtering-records)) |
+| `sort` | `sort=-created` | Sort by field; prefix `-` for descending, `+` for ascending |
+| `fields` | `fields=id,title` | Return only selected columns |
+| `expand` | `expand=author` | Inline related records (see [Relations](#relations--expand)) |
+
+---
 
 ## Creating a collection
 
 ```sh
 curl -X POST http://localhost:8989/api/collections \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{
     "name": "products",
     "collection_type": "base",
     "columns": [
-      { "name": "title",   "data_type": "PlainText", "index": true,  "required": true },
-      { "name": "body",    "data_type": "RichText" },
-      { "name": "price",   "data_type": "Number",    "min": 0 },
-      { "name": "active",  "data_type": "Bool" },
-      { "name": "email",   "data_type": "Email" },
-      { "name": "url",     "data_type": "Url" },
-      { "name": "starts_at","data_type": "Datetime" },
-      { "name": "due_date", "data_type": "Date" },
-      { "name": "published_at", "data_type": "autodate" },
-      { "name": "meta",    "data_type": "Json" },
-      { "name": "status",  "data_type": "Select" },
-      { "name": "category_id", "data_type": "Relation", "related_to": "categories" }
+      { "name": "title",  "data_type": "PlainText", "required": true, "index": true },
+      { "name": "body",   "data_type": "RichText" },
+      { "name": "price",  "data_type": "Number",    "min": 0 },
+      { "name": "active", "data_type": "Bool" },
+      { "name": "status", "data_type": "Select" }
     ],
     "list_rule": "",
     "view_rule": "",
@@ -66,366 +76,302 @@ curl -X POST http://localhost:8989/api/collections \
   }'
 ```
 
-The `Relation` field requires the `categories` collection to exist first; create it before running this example, or drop that field.
+- Collection names must start with a letter/underscore and contain only ASCII
+  letters, digits, and underscores (`[A-Za-z_][A-Za-z0-9_]*`).
+- Rules left out are admin-only. Set `""` (empty string) to make an operation
+  public. See [API rules](#api-rules).
+- To add a relation, the target collection must already exist:
 
-### Field types (`data_type`)
+  ```json
+  { "name": "category", "data_type": "Relation", "related_to": "categories" }
+  ```
 
-| Type | Postgres type | Notes |
+### Field types
+
+| `data_type` | Stored as | Notes |
 |---|---|---|
-| `PlainText` | `TEXT` | Default type |
-| `RichText` | `TEXT` | Long-form content; rich editor in admin UI |
-| `Number` | `BIGINT` | Integers |
-| `Bool` | `BOOLEAN` | |
-| `Email` | `TEXT` | |
-| `Url` | `TEXT` | |
-| `Datetime` | `TIMESTAMPTZ` | Returned as RFC-3339 strings |
-| `Date` | `DATE` | Date only; returned as `YYYY-MM-DD` |
-| `AutoDatetime` | `TIMESTAMPTZ DEFAULT now()` | Set automatically on insert. Pass as the legacy string `"autodate"` (or `"autodatetime"`) — the plain variant name is not accepted as a string |
-| `File` | `TEXT` | Stores the uploaded record ID or storage key from `/api/collections/{name}/records/upload`. See [Files & uploads](files-and-uploads.md) |
-| `Relation` | `UUID` + FK | Requires `"related_to": "<other-collection-name>"`; target must exist first |
-| `Select` | `TEXT` | |
-| `Json` | `TEXT` | JSON viewer in admin UI |
-| `GeoPoint` | `TEXT` | Placeholder — not a real geometry type yet |
+| `PlainText` | `TEXT` | Default text type |
+| `RichText` | `TEXT` | Long-form content |
+| `Number` | `BIGINT` | Integer |
+| `Bool` | `BOOLEAN` | `true` / `false` |
+| `Email` | `TEXT` | Email string |
+| `Url` | `TEXT` | URL string |
+| `Datetime` | `TIMESTAMPTZ` | Returned as RFC 3339 |
+| `Date` | `DATE` | Returned as `YYYY-MM-DD` |
+| `AutoDatetime` | `TIMESTAMPTZ DEFAULT now()` | Set automatically on insert (`"autodate"` or `"autodatetime"`) |
+| `File` | `TEXT` | Stores a file id/key from `/api/collections/{name}/records/upload`; see [Files & uploads](files-and-uploads.md) |
+| `Relation` | `UUID` reference | Requires `"related_to": "<collection>"` |
+| `Select` | `TEXT` | One of allowed values |
+| `Json` | `TEXT` | JSON data |
+| `GeoPoint` | `TEXT` | Placeholder (not a real geometry type yet) |
 
-Legacy aliases are accepted for compatibility: `text`, `richtext`/`editor`, `int`/`integer`, `bool`/`boolean`, `date` (date-only), `datetime`, `autodate`, etc. (case-insensitive).
+Type names are case-insensitive; common legacy aliases like `text`, `editor`,
+`int`, `integer`, `bool`, `boolean`, `autodate`, and `datetime` are accepted.
 
 ### Column options
 
-| Option | Default | Description |
+| Option | Default | Meaning |
 |---|---|---|
-| `index` | `false` | Create a btree index on the column |
-| `hidden` | `false` | Mark field hidden |
-| `required` | `false` | Marked as required |
-| `min` / `max` | — | Size constraints; for `File`, the number of files (see [Files & uploads](files-and-uploads.md#defining-file-columns)) |
-| `pattern` | — | Validation pattern; for `File`, matched against the uploaded file name |
-| `max_size` / `mime_types` | — | `File` only: per-file byte limit and allowed content types |
-| `related_to` | — | Target collection name (for `Relation`) |
+| `required` | `false` | Field must be present and non-null |
+| `index` | `false` | Create a database index for faster filters/sorts |
+| `hidden` | `false` | Never returned in API responses |
+| `min` / `max` | — | Min/max value constraints; for `File`, file count |
+| `pattern` | — | Regex validation (for `File`: filename regex) |
+| `max_size` / `mime_types` | — | `File` columns only: max bytes and allowed content types |
+| `related_to` | — | Target collection for `Relation` columns |
 
-### Built-in columns
-
-Every table automatically gets:
-
-- `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`
-- `created TIMESTAMPTZ`
-- `updated TIMESTAMPTZ`
-
-You cannot create columns named `id`, `created`, or `updated`. Collection names must be valid identifiers (`[A-Za-z_][A-Za-z0-9_]*`), and each collection gets its own random JWT secret generated into `options.authToken`.
+Every collection automatically has `id` (UUID), `created`, and `updated`. These
+names are reserved and cannot be declared as custom fields.
 
 ### Collection types
 
 - `base` — regular data collection
-- `auth` — records can log in; see [Authentication](authentication.md)
-- `view` — reserved
+- `auth` — supports login and user accounts; see [Authentication](authentication.md)
+- `view` — reserved for future use
 
-## Updating schema (live migration)
+---
 
-`PATCH /api/collections/{name}` performs an online schema change: renames the table if you pass `name`, adds/drops/retypes columns per the new `columns` list, rebuilds indexes, and updates API rules.
+## Updating a collection
+
+`PATCH /api/collections/{name}` changes fields, renames the collection, or
+updates rules. It applies changes to the live table immediately.
 
 ```sh
 curl -X PATCH http://localhost:8989/api/collections/products \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{ "columns": [ { "name": "title", "data_type": "PlainText" }, { "name": "sku", "data_type": "PlainText", "index": true } ] }'
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{
+    "columns": [
+      { "name": "title", "data_type": "PlainText" },
+      { "name": "sku",   "data_type": "PlainText", "index": true }
+    ],
+    "list_rule": "",
+    "view_rule": ""
+  }'
 ```
 
-> Schema changes are applied immediately against live data. Dropping a column discards its data.
+> **Warning:** Schema changes are applied immediately. Dropping a field
+> permanently discards its data.
+
+You can also omit `columns` to update only rules:
+
+```sh
+curl -X PATCH http://localhost:8989/api/collections/products \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "list_rule": "", "view_rule": "" }'
+```
+
+---
 
 ## Working with records
 
-Records are addressed through the auto-generated endpoints. Payloads use a `data` envelope; `id`, `created`, and `updated` are managed by the system and returned on every record. Every other key must match a declared collection field; unknown fields and system-managed fields are rejected with `400`.
+Record payloads use a `data` envelope. `id`, `created`, and `updated` are
+system-managed and always returned. Every other key must match a declared field;
+unknown fields or attempts to write `id`/`created`/`updated` return `400`.
+
+### Create
 
 ```sh
-# Create
 curl -X POST http://localhost:8989/api/collections/products/records \
   -H 'Content-Type: application/json' \
   -d '{"data": {"title": "Widget", "price": 999, "active": true}}'
+```
 
-# Response
+Response:
+
+```json
 {
-  "id": "5f0c...",
-  "data": {"title": "Widget", "price": 999, "active": true},
+  "id": "5f0c8a6e-...",
+  "data": { "title": "Widget", "price": 999, "active": true },
   "created": "2026-08-25T10:00:00Z",
   "updated": "2026-08-25T10:00:00Z"
 }
+```
 
-# List (pagination)
+### List and filter
+
+```sh
+# Default: page 1, 20 per page
 curl 'http://localhost:8989/api/collections/products/records?page=1&per_page=20'
-# -> { "items": [...], "total": 42, "page": 1, "per_page": 20 }
 
-# List with dynamic filter
+# Filter and sort
 curl -G 'http://localhost:8989/api/collections/products/records' \
-  --data-urlencode "filter=active=true && price < 1500"
+  --data-urlencode "filter=active = true && price < 1500" \
+  --data-urlencode "sort=-price"
 
-# List with expanded relations (no N+1 queries)
-curl 'http://localhost:8989/api/collections/books/records?expand=author'
+# Return only selected fields
+curl 'http://localhost:8989/api/collections/products/records?fields=id,title,price'
+```
 
+List response shape:
+
+```json
+{
+  "items": [ /* records */ ],
+  "total": 42,
+  "page": 1,
+  "per_page": 20,
+  "perPage": 20
+}
+```
+
+### Get, update, delete
+
+```sh
 # Get one
 curl http://localhost:8989/api/collections/products/records/<id>
 
-# Get one with expanded relations
-curl 'http://localhost:8989/api/collections/books/records/<id>?expand=author'
-
-# Update (admin token, unless update_rule allows the caller)
+# Update (send only the fields you want to change)
 curl -X PATCH http://localhost:8989/api/collections/products/records/<id> \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"data": {"price": 1299}}'
 
-# Delete (admin token, unless delete_rule allows the caller)
+# Delete
 curl -X DELETE http://localhost:8989/api/collections/products/records/<id> \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-Pagination defaults: `page=1`, `per_page=20` (clamped to 1–100).
+Non-admin callers need a token if the collection's rules require one. An update
+or delete blocked by a rule responds `404` (so existence is not leaked).
 
-## File Storage & Attachments
+---
 
-Collections support `File` field types for storing file references (images, documents, archives). The file management workflow is integrated with collections. For the full reference — protected downloads, file tokens, storage backends, and client examples — see [Files & uploads](files-and-uploads.md).
+## Files on records
 
-### 1. Uploading Files for a Collection
-Upload one or multiple files using multipart form data to `/api/collections/{name}/records/upload` (the only upload endpoint; `POST /api/collections/{name}/files` does not exist):
+Use a `File` column to attach files to a record. The short version:
+
 ```sh
-# Single file upload
+# 1. Upload bytes (the multipart field name is the File column name, e.g. "cover")
 curl -X POST http://localhost:8989/api/collections/articles/records/upload \
   -H "Authorization: Bearer $TOKEN" \
-  -F 'file=@photo.png;type=image/png'
+  -F 'cover=@photo.png;type=image/png'
+# -> {"files":[{"id":"e97669ba-...", ...}]}
 
-# Multiple files at one go
-curl -X POST http://localhost:8989/api/collections/articles/records/upload \
-  -H "Authorization: Bearer $TOKEN" \
-  -F 'files=@photo1.png;type=image/png' \
-  -F 'files=@photo2.png;type=image/png'
-```
-
-- **Access Rules**: Governed by the collection's `create_rule`. Callers without create permission receive `403 Forbidden`.
-- **Target Collection (`{name}`)**: Must match an existing collection in the database (e.g. `articles`, `users`, `posts`). If the collection does not exist, a `404 Not Found` is returned.
-- **Collection Linkage**: Uploads record the `collection_name` in the `_files` metadata table, allowing multiple files to be tracked and retrieved per collection.
-- **Field-aware uploads**: When a multipart part is named after a `File` column of the collection (e.g. `-F 'cover=@photo.png'`), the column's `max_size` (bytes), `mime_types` (supports wildcards like `image/*` or `*/*`), and `pattern` (regex matched against the original file name, e.g. `\.(png|jpe?g)$`) are enforced. A single-file column (`max` unset or `max: 1`) rejects more than one part for the same field name; a multi-file column (`max > 1` or `min > 1`) accepts up to `max` parts. Parts that do not match a column name are stored without field-level constraints.
-- **Request size limit**: multipart bodies are capped by `[server].max_request_body_mb` (default 100 MiB). Uploads are streamed through a temp file, so multi-GB files also need staging disk space and matching reverse-proxy limits — see [Files & uploads](files-and-uploads.md#large-uploads).
-- **Response**: the `files` array mirrors the stored `_files` metadata rows:
-  ```json
-  {
-    "files": [
-      {
-        "id": "e97669ba-...",
-        "key": "uploads/.../photo1.png",
-        "backend": "local",
-        "container": "$HOME/crabbase/files/",
-        "originalName": "photo1.png",
-        "contentType": "image/png",
-        "sizeBytes": 10240,
-        "checksum": "9f86d081884c7d65...",
-        "collectionName": "articles",
-        "created": "2026-10-18T15:42:32.888198Z",
-        "updated": "2026-10-18T15:42:32.888198Z"
-      }
-    ]
-  }
-  ```
-  Use the returned `id` (or `key`) when linking files to records.
-
-### 2. Creating or Updating Records with Files
-Use the returned file ID or storage key when creating or updating records:
-```sh
-# Single file
+# 2. Save the returned id in the record
 curl -X POST http://localhost:8989/api/collections/articles/records \
   -H 'Content-Type: application/json' \
-  -d '{"data": {"title": "My Article", "cover": "e97669ba-..."}}'
+  -d '{"data":{"title":"My Article","cover":"e97669ba-..."}}'
 
-# Multiple files (the "photos" field must declare "max": >1, e.g. "max": 10)
-curl -X POST http://localhost:8989/api/collections/articles/records \
-  -H 'Content-Type: application/json' \
-  -d '{"data": {"title": "Gallery Post", "photos": ["e97669ba-...", "f1284abc-..."]}}'
+# 3. Download (public collections) or use a file token for protected ones
+curl http://localhost:8989/api/files/e97669ba-...
 ```
 
-Single-file columns (`max` unset or `max: 1`) accept only a string (an array is rejected with `400`), while multi-file columns (`max > 1` or `min > 1`) require an array of file IDs/keys and enforce `min`/`max` item counts on save. In API responses, each stored ID/key is replaced by its `_files` record (`id`, `key`, `originalName`, `contentType`, `sizeBytes`, …); multi-file fields return an array of such records. IDs/keys without a metadata row are left as-is, and removing an item on update deletes the corresponding file.
+Uploading only stores the bytes; you must attach the returned `id` to a record.
+Replacing or deleting a file field cleans up the old file automatically.
 
-### 3. Automatic Cleanup
-- **Update**: If a file field is replaced with a new file or cleared, the old file record and its storage bytes are automatically purged from the backend.
-- **Delete**: When a record is deleted, all files attached to its file fields are automatically removed from disk/S3 and the `_files` metadata table.
+Full details — file column constraints, multi-file fields, protected downloads,
+file tokens, large uploads, and storage backends — are in
+[Files & uploads](files-and-uploads.md).
 
-### 4. Listing Files in a Collection
-Retrieve all files belonging to a collection:
-```sh
-curl http://localhost:8989/api/collections/articles/files
-```
-Governed by the collection's `list_rule`.
+---
 
-### 5. Downloading / Viewing Collection Files
-```sh
-curl http://localhost:8989/api/collections/articles/files/<file_id>
-```
-Governed by the collection's `view_rule`. Files can also be fetched from
-`/api/files/<file_id>`, where the file's own collection supplies the rule. For
-non-public collections, exchange a Bearer token for a short-lived file token at
-`POST /api/files/token` and append `?token=...`; see
-[Protected files](files-and-uploads.md#protected-files). Add `?download=1` to
-force an attachment.
+## Filtering records
 
-## Dynamic record filtering (`?filter`)
-
-Crabbase supports client-side dynamic record filtering on `GET /api/collections/{name}/records` with full PocketBase compatibility. Clients can filter records by passing an expression in the `filter` query parameter. The expression is parsed into a safe AST and compiled to parameterized PostgreSQL SQL.
-
-### Quick Examples
+Pass an expression in `?filter=` on the list endpoint. It is parsed safely and
+combined with the collection's `list_rule`.
 
 ```sh
-# Exact equality
+# Exact match
 curl -G 'http://localhost:8989/api/collections/posts/records' \
-  --data-urlencode "filter=status='published'"
+  --data-urlencode "filter=status = 'published'"
 
-# Case-insensitive substring search (ILIKE '%pocket%')
+# Case-insensitive contains
 curl -G 'http://localhost:8989/api/collections/products/records' \
   --data-urlencode "filter=title ~ 'pocket'"
 
-# Negated substring search
+# Negated contains
 curl -G 'http://localhost:8989/api/collections/users/records' \
   --data-urlencode "filter=email !~ 'spam'"
 
-# Numeric and date range comparisons
-curl -G 'http://localhost:8989/api/collections/orders/records' \
-  --data-urlencode "filter=(total >= 100 && created > '2024-01-01 00:00:00Z')"
-
-# Logical grouping with AND (&&), OR (||), and parentheses
+# Range + grouping
 curl -G 'http://localhost:8989/api/collections/tickets/records' \
-  --data-urlencode "filter=(priority='urgent' || priority='high') && status!='resolved'"
+  --data-urlencode "filter=(title ~ 'urgent' || priority = 'high') && status != 'resolved'"
 
-# NULL and NOT NULL checks
-curl -G 'http://localhost:8989/api/collections/tasks/records' \
-  --data-urlencode "filter=completed_at = null"
+# NULL checks
 curl -G 'http://localhost:8989/api/collections/tasks/records' \
   --data-urlencode "filter=assigned_to != null"
-
-# Dynamic macro context (match current authenticated user)
-curl -G 'http://localhost:8989/api/collections/posts/records' \
-  -H "Authorization: Bearer $USER_TOKEN" \
-  --data-urlencode "filter=author = @request.auth.id"
 ```
 
-### Supported Operators
+### Operators
 
-| Operator | Meaning | Example Filter | Generated PostgreSQL SQL |
-|---|---|---|---|
-| `=` | Equal | `status = 'active'` | `("status" = $1)` |
-| `!=` | Not equal | `status != 'draft'` | `("status" != $1)` |
-| `>` | Greater than | `created > '2024-01-01'` | `("created" > $1)` |
-| `>=` | Greater or equal | `views >= 100` | `("views" >= 100)` |
-| `<` | Less than | `price < 50` | `("price" < 50)` |
-| `<=` | Less or equal | `age <= 18` | `("age" <= 18)` |
-| `~` | Like / Contains (case-insensitive) | `title ~ 'rust'` | `("title" ILIKE ('%' \|\| $1 \|\| '%'))` |
-| `!~` | Not like / Not contains | `email !~ 'spam'` | `("email" IS NULL OR "email" NOT ILIKE ('%' \|\| $1 \|\| '%'))` |
-| `&&` / `&` | Logical AND | `status = 'active' && views > 0` | `(("status" = $1) AND ("views" > 0))` |
-| `\|\|` / `\|` | Logical OR | `role = 'admin' \|\| role = 'editor'` | `(("role" = $1) OR ("role" = $2))` |
-| `(...)` | Parentheses grouping | `(a = 1 \|\| b = 2) && c = 3` | `((("a" = 1) OR ("b" = 2)) AND ("c" = 3))` |
-| `= null` | IS NULL check | `deleted_at = null` | `("deleted_at" IS NULL)` |
-| `!= null` | IS NOT NULL check | `avatar != null` | `("avatar" IS NOT NULL)` |
+| Operator | Meaning | Example |
+|---|---|---|
+| `=` / `!=` | Equality / inequality | `status = 'active'` |
+| `>` / `>=` / `<` / `<=` | Comparisons | `price < 50` |
+| `~` | Case-insensitive contains | `title ~ 'rust'` |
+| `!~` | Case-insensitive does not contain | `email !~ 'spam'` |
+| `&&` / `&` | AND | `active = true && price > 0` |
+| `\|\|` / `\|` | OR | `role = 'admin' \|\| role = 'editor'` |
+| `(...)` | Grouping | `(a = 1 \|\| b = 2) && c = 3` |
+| `= null` / `!= null` | IS NULL / IS NOT NULL | `deleted_at = null` |
 
-### Literal Types & Escaping
+- **Strings:** single or double quotes (`'text'`, `"text"`); escape with `\'` / `\"`.
+- **Numbers:** integers, decimals, signed values (`42`, `3.14`, `-5`).
+- **Booleans:** `true` / `false` (case-insensitive).
+- **Dates:** RFC 3339 strings, e.g. `'2024-01-01'` or `'2024-01-01T12:00:00Z'`.
+- **Context variables:**
+  - `@request.auth.<field>` — current authenticated user's record fields
+  - `@request.query.<param>` — value from the current request's query string
 
-- **Strings**: `'single-quoted'` or `"double-quoted"` (supports `\'` and `\"` escaping).
-- **Numbers**: Integers (`42`), decimals (`3.14`), and signed values (`-5`, `+10`).
-- **Booleans**: `true`, `false`, `TRUE`, `FALSE` (compiled to SQL `TRUE` / `FALSE`).
-- **Null**: `null`, `NULL` (translated to `IS NULL` / `IS NOT NULL`).
-- **Dates & Times**: RFC-3339 strings, e.g. `'2024-01-01'` or `'2024-01-01T12:00:00Z'`.
+### Access control and filters
 
-### Context Macros
+- Non-admin requests: your `filter` is applied **together with** the collection's
+  `list_rule`, so it can narrow results but cannot bypass the rule.
+- If `list_rule` is unset (admin-only), non-admin list requests return `403`.
+- Superusers bypass `list_rule`.
 
-- `@request.auth.<field>` — Dynamically resolved from the authenticated record's JWT claims (e.g. `@request.auth.id`, `@request.auth.email`).
-- `@request.query.<param>` — Dynamically resolved from URL query parameters (e.g. `@request.query.search`).
+### JavaScript example
 
-### Security & Access Control Interaction
-
-The client filter works alongside the collection's access control (`list_rule`):
-- **Non-Admin (Public / Authenticated)**: If the collection has a `list_rule`, Crabbase automatically combines them safely as `({list_rule}) && ({client_filter})`. The client cannot bypass or weaken the server security rules. If `list_rule` is `None` (Admin-only), non-admin requests receive `403 Forbidden`.
-- **Superuser (Admin)**: Superusers bypass the collection's `list_rule`, and the client `filter` expression is applied directly.
-
-### Client Library / JavaScript Usage
-
-```javascript
-// Fetch filtered records with JavaScript / TypeScript fetch
-async function fetchProducts({ search = '', minPrice = 0, page = 1 } = {}) {
+```js
+async function fetchProducts({ search = "", minPrice = 0, page = 1 } = {}) {
   const filters = [];
   if (search) filters.push(`title ~ '${search.replace(/'/g, "\\'")}'`);
   if (minPrice > 0) filters.push(`price >= ${minPrice}`);
 
-  const params = new URLSearchParams({
-    page: page.toString(),
-    per_page: '20',
-  });
+  const params = new URLSearchParams({ page: String(page), per_page: "20" });
+  if (filters.length) params.set("filter", filters.join(" && "));
 
-  if (filters.length > 0) {
-    params.set('filter', filters.join(' && '));
-  }
-
-  const res = await fetch(`http://localhost:8989/api/collections/products/records?${params.toString()}`);
+  const res = await fetch(`/api/collections/products/records?${params}`);
+  if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
 ```
 
-### Searching & Filtering in the Admin Dashboard
+In the admin dashboard, the collection data page has a filter bar that accepts
+the same expressions and shows inline syntax errors.
 
-In the Crabbase Admin Dashboard (`crabbase admin`):
-1. Navigate to any collection.
-2. In the top search bar (`Filter records (e.g. status = 'active' || title ~ 'john')...`), type any valid filter query.
-3. The UI automatically debounces input by 350ms (or applies instantly when pressing `Enter`).
-4. When a filter is active, clicking the `✕` icon clears the filter and restores all records.
-5. If a filter expression has syntax errors, an inline error notification is displayed with the exact compiler error.
+---
 
-## Relations
+## Relations & expand
 
-Define them at creation time; Crabbase creates a real foreign key:
-
-```json
-{ "name": "category_id", "data_type": "Relation", "related_to": "categories" }
-```
-
-Store the related record's UUID in the field value. The referenced collection must exist before you can relate to it.
-
-To fetch related records inline in the same API request instead of making separate queries, use the `?expand` query parameter (see [Expanding relations (`?expand`)](#expanding-relations-expand) below).
-
-## Expanding relations (`?expand`)
-
-Crabbase supports expanding relation fields inline on both list (`GET /api/collections/{name}/records`) and single-record (`GET /api/collections/{name}/records/{id}`) endpoints, matching PocketBase's `?expand` API contract.
-
-Normally, relation fields store only the foreign-key UUID of the related record in `record.data.<field_name>`. Passing `?expand` resolves those foreign keys and embeds the full referenced record(s) inside a top-level `expand` map on each record in a single HTTP request.
-
-### Quick Examples
+A `Relation` field stores the `id` of a record in another collection. Use
+`?expand=field` to include the related record(s) in the same response instead
+of making extra requests.
 
 ```sh
-# Single relation expansion on list endpoint
+# Expand one relation
 curl 'http://localhost:8989/api/collections/books/records?expand=author'
 
-# Multiple relation expansions (comma-separated)
-curl 'http://localhost:8989/api/collections/articles/records?expand=author,category'
+# Expand several relations
+curl 'http://localhost:8989/api/collections/books/records?expand=author,category'
 
-# Expanding a single record by ID
-curl 'http://localhost:8989/api/collections/books/records/a988d3e2-8d7b-410a-b32d-209a896d8e21?expand=author'
-
-# Combining ?filter, pagination, and ?expand
-curl -G 'http://localhost:8989/api/collections/books/records' \
-  --data-urlencode "filter=published_year >= 1950" \
-  --data-urlencode "expand=author,category" \
-  -d "page=1" -d "per_page=20"
+# Also works on a single record
+curl 'http://localhost:8989/api/collections/books/records/<id>?expand=author'
 ```
 
-### Response Payload Structure
-
-When `?expand` is specified, each expanded relation is embedded into a top-level `expand` object on the record, keyed by the relation field name:
+When a relation value is `null` or omitted, `expand` is omitted from the record.
+Example response for one expanded `author`:
 
 ```json
 {
-  "id": "a988d3e2-8d7b-410a-b32d-209a896d8e21",
+  "id": "book-id",
   "data": {
     "title": "1984",
-    "author": "7d91d79a-1153-4cf0-9ec8-6cf455bb3f91",
-    "isbn": "9780451524935"
+    "author": "author-id"
   },
   "expand": {
     "author": {
-      "id": "7d91d79a-1153-4cf0-9ec8-6cf455bb3f91",
-      "data": {
-        "name": "George Orwell",
-        "bio": "English novelist, essayist, journalist, and critic."
-      },
+      "id": "author-id",
+      "data": { "name": "George Orwell" },
       "created": "2026-09-09T14:30:00Z",
       "updated": "2026-09-09T14:30:00Z"
     }
@@ -435,134 +381,75 @@ When `?expand` is specified, each expanded relation is embedded into a top-level
 }
 ```
 
-> **Zero Payload Bloat:** When `?expand` is omitted or no relations are resolved, the `"expand"` field is completely omitted from the JSON payload (`Option::None`), keeping standard query responses lightweight.
+For multi-value relation fields, `expand.<field>` is an array.
 
-### Security, Authorization & Privacy Invariants
+**Permissions**
 
-Expanding relations across collection boundaries can easily introduce Insecure Direct Object References (IDOR) or leak hidden columns if not strictly authorized. Crabbase enforces the following security invariants at the database query level:
+- Expanded records are filtered through the target collection's `view_rule`.
+  If the caller cannot view a related record, it is silently omitted from
+  `expand`.
+- `hidden` fields on the target collection are removed before embedding.
+- If the target collection has `view_rule` unset (admin-only), non-admins will
+  not see expanded records from it.
 
-1. **Target View Rule Enforcement**:
-   Every expand query compiles and executes the target collection's `view_rule` using the requester's authentication context (`SqlContext`):
-   - **Admin / Superuser**: Bypasses `view_rule`.
-   - **Non-Admin / Public**:
-     - If the target collection has `view_rule = null` (admin-only), non-admins cannot expand this collection. The relation is silently omitted from `record.expand`.
-     - If the target collection has a `view_rule` expression (e.g. `public = true || owner = @request.auth.id`), the rule is compiled to SQL and appended:
-       ```sql
-       SELECT * FROM "authors" WHERE id = ANY($1) AND (<target_view_rule>)
-       ```
-   - **Silent Degradation**: If an unauthenticated or non-admin user is not authorized to view a specific target record, PostgreSQL filters that record out. It is omitted from `record.expand` without failing the parent request, matching PocketBase's security model.
+### Fetch example
 
-2. **Automatic Redaction of `hidden` Fields**:
-   Before attaching target records into `record.expand`, all fields in the target collection defined with `"hidden": true` are stripped from `record.data`. Internal fields (such as email visibility flags, verification tokens, or private notes) are never leaked via relation expansion.
+```js
+const res = await fetch(
+  "/api/collections/books/records?expand=author&per_page=20"
+);
+const { items } = await res.json();
 
-### Performance & Database Architecture
-
-Crabbase implements relation expansion with connection-pool friendliness and zero $N+1$ query overhead:
-
-| Feature | Implementation | Benefit |
-|---|---|---|
-| **$N+1$ Query Elimination** | Uses PostgreSQL `WHERE id = ANY($1::uuid[])` batch queries | Executes **$1 + M$ queries** for $M$ relations instead of $1 + (N \times M)$ queries. |
-| **Foreign Key Deduplication** | Collects unique foreign keys across the page using `HashSet<Uuid>` | Eliminates redundant database lookups when multiple parent records share the same target (e.g. 50 articles by 2 authors queries only 2 UUIDs). |
-| **Connection Pool Safety** | Executes relation batch queries sequentially | Holds at most 1 connection at a time, avoiding pool exhaustion on servers with small pools (`max_connections = 10`). |
-| **Zero-Cost Short-Circuit** | Checks `unique_uuids.is_empty()` before dispatch | If all records have `null` or empty foreign keys for a relation, 0 database queries are executed. |
-| **Prepared Statement Plan Caching** | Uses static `WHERE id = ANY($1)` syntax | Allows PostgreSQL to reuse prepared execution plans and index scans, unlike dynamic `IN ($1, $2, ...)`. |
-| **In-Place Mutation** | Modifies records in-place (`&mut [Record]`) | Zero memory re-allocation or record cloning overhead. |
-
-### Client Integration Examples
-
-#### TypeScript / JavaScript Fetch
-
-```typescript
-interface Author {
-  id: string;
-  data: {
-    name: string;
-    bio?: string;
-  };
-  created: string;
-  updated: string;
-}
-
-interface Book {
-  id: string;
-  data: {
-    title: string;
-    author: string; // Foreign key UUID
-    isbn?: string;
-  };
-  expand?: {
-    author?: Author;
-  };
-  created: string;
-  updated: string;
-}
-
-// Fetch books with expanded author relation
-async function fetchBooks(): Promise<Book[]> {
-  const params = new URLSearchParams({
-    page: '1',
-    per_page: '20',
-    expand: 'author',
-  });
-
-  const res = await fetch(`http://localhost:8989/api/collections/books/records?${params}`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch books: ${res.statusText}`);
-  }
-
-  const json = await res.json();
-  return json.items;
-}
-
-// Example usage:
-const books = await fetchBooks();
-for (const book of books) {
-  const authorName = book.expand?.author?.data.name ?? 'Unknown Author';
-  console.log(`"${book.data.title}" by ${authorName}`);
+for (const book of items) {
+  const authorName = book.expand?.author?.data?.name ?? "Unknown";
+  console.log(book.data.title, "by", authorName);
 }
 ```
 
-#### Python (Requests / HTTPX)
-
-```python
-import requests
-
-# Fetch single book with author expanded
-response = requests.get(
-    "http://localhost:8989/api/collections/books/records/a988d3e2-8d7b-410a-b32d-209a896d8e21",
-    params={"expand": "author"}
-)
-response.raise_for_status()
-book = response.json()
-
-title = book["data"]["title"]
-author_name = book.get("expand", {}).get("author", {}).get("data", {}).get("name", "Unknown")
-print(f"Book: {title}, Author: {author_name}")
-```
+---
 
 ## API rules
 
-Each collection stores rule strings — `list_rule`, `view_rule`, `create_rule`, `update_rule`, `delete_rule` — written in a PocketBase-style filter language, compiled to parameterized SQL (no string injection of user values).
+Each collection has five rule strings: `list_rule`, `view_rule`, `create_rule`,
+`update_rule`, and `delete_rule`. They control who can perform each operation.
+Rules use the same expression language as filters.
 
-Supported syntax:
+| Rule | Applied to | Notes |
+|---|---|---|
+| `list_rule` | Listing records (`GET .../records`) | Combined with client `?filter` |
+| `view_rule` | Getting one record, relation `expand`, file downloads | Also controls realtime record visibility |
+| `create_rule` | Creating records and uploading files | Can reference `@request.data.*` |
+| `update_rule` | Updating a record | Evaluated with the existing row and incoming `@request.data.*` |
+| `delete_rule` | Deleting a record | |
 
-- Operators: `= != < > <= >= ~ !~` (`~` is SQL `LIKE` / `ILIKE`, `!~` is `NOT LIKE`)
-- Boolean combinators: `&&` and `||`, grouping with parentheses
-- Literals: quoted strings, numbers, `true`/`false`, `null`
-- Context variables:
-  - `@request.auth.<field>` — a field from the authenticated record's row (e.g. `@request.auth.id`)
-  - `@request.query.<param>` — a query-string parameter from the current request
+**Rule values**
 
-Examples:
+| Value | Meaning |
+|---|---|
+| unset / `null` | Admin-only (superusers only) |
+| `""` (empty string) | Public — any caller, including anonymous |
+| expression | Evaluated for the authenticated caller |
 
-```
+**Available variables**
+
+- `@request.auth.<field>` — field from the authenticated user's record (empty
+  for anonymous callers)
+- `@request.query.<param>` — query-string parameter
+- `@request.data.<field>` — incoming record payload (in `create_rule` and
+  `update_rule`)
+- Record fields by name, e.g. `owner = @request.auth.id`
+
+**Examples**
+
+```text
 owner = @request.auth.id
 status = 'active'
-(owner = @request.auth.id) && status = 'active'
+(owner = @request.auth.id) && status != 'archived'
 title ~ @request.query.search
+@request.data.status = 'draft'
 ```
 
-Set rules when creating or updating a collection:
+Set rules when creating a collection or with `PATCH /api/collections/{name}`:
 
 ```sh
 curl -X PATCH http://localhost:8989/api/collections/tasks \
@@ -570,4 +457,24 @@ curl -X PATCH http://localhost:8989/api/collections/tasks \
   -d '{ "list_rule": "owner = @request.auth.id && done = false" }'
 ```
 
-> **Rule Enforcement Status:** `list_rule` (list), `view_rule` (single-record fetch and `?expand` targets), `create_rule` (create/upload), and `delete_rule` (delete) are enforced. `update_rule` rejects non-admins when it is null, but expressions are not applied to update rows yet (an empty string allows all non-admins).
+All five rule types are enforced, including expressions on `update_rule`.
+Superusers bypass all rules.
+
+---
+
+## Common errors
+
+| Status | Likely cause |
+|---|---|
+| `400` | Unknown field, reserved field (`id`/`created`/`updated`), failed validation, or invalid filter/rule expression |
+| `401` | Missing or invalid bearer token |
+| `403` | Rule rejects the operation (e.g. unset/admin-only rule for non-admin) |
+| `404` | Record/collection does not exist, or an update/delete was blocked by a rule |
+| `409` | Duplicate unique value (e.g. collection name or auth email) |
+
+## Related docs
+
+- [Authentication](authentication.md) — auth collections, tokens, superusers
+- [Files & uploads](files-and-uploads.md) — uploads, attachments, file tokens, storage
+- [Realtime (SSE)](realtime.md) — subscribe to live record changes
+- [Getting started](getting-started.md) — local setup and configuration

@@ -285,7 +285,7 @@ Because Crabbase delegates application state (records, sessions, settings) to Po
 
 ```sh
 make build                  # debug build
-make test                   # full suite: unit + DB + HTTP API (needs Postgres)
+make test                   # full suite: unit + DB + realtime + HTTP API (needs Postgres)
 make test-unit              # fast unit tests (no database)
 make test-db                # DB repository tests
 make test-integration       # HTTP API integration tests
@@ -326,7 +326,6 @@ Not yet implemented or incomplete:
 - **Dedicated registration & email-verification endpoints** — public signup works by setting `create_rule = ""` on an auth collection and POSTing a record; `allowPublicUserRegistration` exists but is not enforced, and there is no verification flow. Unverified users cannot log in, `verified` is not write-protected for non-admin callers, and an admin must review/verify accounts manually.
 - **Log trace context** — `trace_id` / `span_id` / `request_id` are carried on `AuditEvent` but not persisted: the columns in `migrations-logs/00001` are still commented out and nothing populates them. Correlating several events to one trace is not possible yet.
 - **Security-event logging** — `AuthRepository::log_security_event` is still a `todo!()` stub; token-reuse detection is visible only through the regular `WARN` event it emits.
-- **`update_rule` expressions** — not applied to rows yet: a null rule blocks non-admins, while an empty string allows everyone. `list_rule`, `view_rule`, `create_rule`, and `delete_rule` are enforced.
 - **Backup restore** — deliberately manual and out-of-band (see [Backups & cron jobs](docs/backups-and-jobs.md)); there is no in-place restore from the dashboard or API.
 - **Backup deployment requirements** — backups are enabled by default and require `pg_dump` (postgresql-client matching the server major version); startup preflight refuses to run when it is missing or too old. Snapshots are compressed but not encrypted by Crabbase, so protect the backup directory/bucket.
 - **Job queue UI** — `/api/jobs` exposes list/detail only; there is no dashboard page to inspect the queue and no retry/cancel endpoint (only "run now" for crons).
