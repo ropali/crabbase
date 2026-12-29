@@ -90,7 +90,7 @@ async fn download(
         )?,
     );
 
-    // Cloud backups are read straight from remote storage; the local copy is
+    // S3 backups are read straight from remote storage; the local copy is
     // only a transient artifact of the upload step.
     if backup.storage_backend == "s3" {
         let storage =
@@ -111,7 +111,7 @@ async fn download(
                     resource: "backup".to_string(),
                 },
                 other => APIError::Internal {
-                    message: "failed to read cloud backup".to_string(),
+                    message: "failed to read S3 backup".to_string(),
                     details: json!(other.to_string()),
                 },
             })?;

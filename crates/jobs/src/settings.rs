@@ -11,10 +11,7 @@ use tracing::warn;
 pub struct BackupSettings {
     pub enabled: bool,
     pub dir: PathBuf,
-    #[serde(
-        default = "default_storage_type",
-        deserialize_with = "deserialize_storage_type"
-    )]
+    #[serde(default = "default_storage_type")]
     pub storage_type: String,
     pub pg_dump_path: String,
     pub retention_days: i64,
@@ -25,21 +22,6 @@ pub struct BackupSettings {
 
 fn default_storage_type() -> String {
     String::from("local")
-}
-
-/// `"cloud"` was the old admin-facing value for S3 backups. Normalize it on
-/// deserialization so persisted settings keep working after moving to the
-/// canonical `"s3"` backend name.
-fn deserialize_storage_type<'de, D>(deserializer: D) -> Result<String, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = String::deserialize(deserializer)?;
-    Ok(if value == "cloud" {
-        "s3".to_string()
-    } else {
-        value
-    })
 }
 
 impl Default for BackupSettings {
@@ -137,13 +119,6 @@ pub async fn load_json<T: DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn backup_storage_type_normalizes_legacy_cloud_to_s3() {
-        let settings: BackupSettings =
-            serde_json::from_str(r#"{"storageType":"cloud"}"#).expect("parse backup settings");
-        assert_eq!(settings.storage_type, "s3");
-    }
 
     #[test]
     fn backup_storage_type_defaults_to_local() {

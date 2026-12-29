@@ -46,7 +46,6 @@ pub fn settings_backups() -> Html {
                 if let Ok(settings) = client.get_backup_settings().await
                     && let Some(storage) = settings.get("storageType").and_then(|v| v.as_str())
                 {
-                    let storage = if storage == "cloud" { "s3" } else { storage };
                     backup_storage.set(storage.to_string());
                 }
                 loading.set(false);
@@ -350,7 +349,7 @@ pub fn settings_backups() -> Html {
                                         <div class="max-w-md">
                                             <h5 class="font-body-md text-body-md font-bold mb-1">{"Backup destination"}</h5>
                                             <p class="font-body-sm text-body-sm text-on-surface-variant">
-                                                {"Choose where completed snapshots are stored. Cloud uploads use the S3 configuration defined in "}
+                                                {"Choose where completed snapshots are stored. S3 uploads use the S3 configuration defined in "}
                                                 <a class="text-primary font-bold hover:underline" href="/settings/storage">{"File storage"}</a>
                                                 {"."}
                                             </p>
@@ -373,7 +372,7 @@ pub fn settings_backups() -> Html {
                                                     class="bg-surface border border-outline-variant px-4 py-2.5 font-body-sm text-body-sm text-on-surface focus:ring-2 focus:ring-primary focus:border-primary transition-all rounded cursor-pointer appearance-none pr-10 disabled:opacity-60"
                                                 >
                                                     <option value="local" selected={!is_s3_storage}>{"Local disk"}</option>
-                                                    <option value="s3" selected={is_s3_storage}>{"Cloud (S3)"}</option>
+                                                    <option value="s3" selected={is_s3_storage}>{"S3"}</option>
                                                 </select>
                                                 <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-on-surface-variant">
                                                     <span class="material-symbols-outlined text-sm">{"unfold_more"}</span>
@@ -590,7 +589,7 @@ fn display_trigger(value: &str) -> &str {
 
 fn display_storage(value: &str) -> &'static str {
     match value {
-        "s3" => "Cloud",
+        "s3" => "S3",
         _ => "Local",
     }
 }

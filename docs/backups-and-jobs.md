@@ -87,7 +87,7 @@ curl -X POST http://localhost:8989/api/settings/backups \
   }'
 ```
 
-- `storageType`: `"local"` or `"s3"`. Old `"cloud"` values are treated as `"s3"`.
+- `storageType`: `"local"` or `"s3"`.
 - Backup settings are read at the start of each backup/prune job, so changes
   apply to the next run.
 - Set `dumpSchema: true` to dump only the configured `schema` instead of the

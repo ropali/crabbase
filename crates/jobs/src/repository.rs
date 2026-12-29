@@ -826,7 +826,7 @@ impl BackupService {
                         .delete_object(&backup_object_key(&backup.filename))
                         .await
                     {
-                        warn!(backup = %backup.filename, error = %e, "failed to delete cloud backup");
+                        warn!(backup = %backup.filename, error = %e, "failed to delete S3 backup");
                     }
                 }
                 Err(e) => {
