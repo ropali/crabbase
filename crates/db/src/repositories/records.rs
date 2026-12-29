@@ -67,6 +67,13 @@ pub fn coerce_field_value(
     }
 }
 
+fn column_types_of(col: &Collection) -> HashMap<String, DataTypes> {
+    col.fields
+        .iter()
+        .map(|f| (f.name.clone(), f.data_type.clone()))
+        .collect()
+}
+
 const RESERVED_RECORD_FIELDS: [&str; 3] = ["id", "created", "updated"];
 
 /// All record payload keys must correspond to declared collection fields.
@@ -148,6 +155,7 @@ impl RecordsRepository {
         rule: &Option<String>,
         sql_context: &SqlContext,
         param_offset: usize,
+        column_types: &HashMap<String, DataTypes>,
     ) -> Result<Option<CompiledRule>, RepositoryError> {
         if sql_context.is_admin() {
             return Ok(None);
@@ -167,7 +175,8 @@ impl RecordsRepository {
                     field: None,
                 })?;
 
-                let mut compiler = RulesSqlCompiler::new(sql_context.clone());
+                let mut compiler = RulesSqlCompiler::new(sql_context.clone())
+                    .with_column_types(column_types.clone());
                 compiler.binding_offset = param_offset;
 
                 let sql_clause =
@@ -194,8 +203,7 @@ impl RecordsRepository {
     ) -> Result<Collection, RepositoryError> {
         let col_repo = CollectionRepository::new(self.db.clone());
         let col = col_repo.get_by_name(collection_name).await?;
-        self.check_upload_permission(&col.create_rule, sql_context)
-            .await?;
+        self.check_upload_permission(&col, sql_context).await?;
         Ok(col)
     }
 
@@ -207,8 +215,7 @@ impl RecordsRepository {
     ) -> Result<Collection, RepositoryError> {
         let col_repo = CollectionRepository::new(self.db.clone());
         let col = col_repo.get_by_name(collection_name).await?;
-        self.check_view_permission(&col.view_rule, sql_context)
-            .await?;
+        self.check_view_permission(&col, sql_context).await?;
         Ok(col)
     }
 
@@ -220,8 +227,7 @@ impl RecordsRepository {
     ) -> Result<Collection, RepositoryError> {
         let col_repo = CollectionRepository::new(self.db.clone());
         let col = col_repo.get_by_name(collection_name).await?;
-        self.check_list_permission(&col.list_rule, sql_context)
-            .await?;
+        self.check_list_permission(&col, sql_context).await?;
         Ok(col)
     }
 
@@ -229,35 +235,39 @@ impl RecordsRepository {
     /// based on the collection's list_rule directly.
     pub async fn check_list_permission(
         &self,
-        list_rule: &Option<String>,
+        col: &Collection,
         sql_context: &SqlContext,
     ) -> Result<(), RepositoryError> {
-        self.check_rule_permission(list_rule, sql_context).await
+        self.check_rule_permission(col, &col.list_rule, sql_context)
+            .await
     }
 
     /// Checks if the caller has permission to upload files for this collection
     /// based on the collection's create_rule directly.
     pub async fn check_upload_permission(
         &self,
-        create_rule: &Option<String>,
+        col: &Collection,
         sql_context: &SqlContext,
     ) -> Result<(), RepositoryError> {
-        self.check_rule_permission(create_rule, sql_context).await
+        self.check_rule_permission(col, &col.create_rule, sql_context)
+            .await
     }
 
     /// Checks if the caller has permission to view/download files for this collection
     /// based on the collection's view_rule directly.
     pub async fn check_view_permission(
         &self,
-        view_rule: &Option<String>,
+        col: &Collection,
         sql_context: &SqlContext,
     ) -> Result<(), RepositoryError> {
-        self.check_rule_permission(view_rule, sql_context).await
+        self.check_rule_permission(col, &col.view_rule, sql_context)
+            .await
     }
 
     /// Evaluates an access rule directly against the caller's SQL context.
     pub async fn check_rule_permission(
         &self,
+        col: &Collection,
         rule: &Option<String>,
         sql_context: &SqlContext,
     ) -> Result<(), RepositoryError> {
@@ -265,7 +275,8 @@ impl RecordsRepository {
             return Ok(());
         }
 
-        match Self::compile_rule(rule, sql_context, 0)? {
+        let column_types = column_types_of(col);
+        match Self::compile_rule(rule, sql_context, 0, &column_types)? {
             None => Ok(()),
             Some(compiled) => {
                 let check_sql = format!("SELECT ({})", compiled.sql_clause);
@@ -559,7 +570,12 @@ impl RecordsRepository {
             // clause and returning records the caller may not view.
             let mut bindings: Vec<String> = Vec::new();
             if !is_admin
-                && let Some(compiled) = Self::compile_rule(&target_col.view_rule, sql_context, 1)?
+                && let Some(compiled) = Self::compile_rule(
+                    &target_col.view_rule,
+                    sql_context,
+                    1,
+                    &column_types_of(&target_col),
+                )?
             {
                 sql.push_str(&format!(" AND ({})", compiled.sql_clause));
                 bindings = compiled.bindings;
@@ -779,12 +795,8 @@ impl RecordsRepository {
                 field: None,
             })?;
 
-            let mut compiler = RulesSqlCompiler::new(sql_context.clone()).with_column_types(
-                col.fields
-                    .iter()
-                    .map(|f| (f.name.clone(), f.data_type.clone()))
-                    .collect(),
-            );
+            let mut compiler =
+                RulesSqlCompiler::new(sql_context.clone()).with_column_types(column_types_of(&col));
 
             let sql_clause = compiler
                 .compile(&ast)
@@ -799,11 +811,28 @@ impl RecordsRepository {
         }
 
         if !order_dir.is_empty() {
-            base_query.push_str(&format!(
-                " ORDER BY {} {}",
-                quote_ident(sort_key),
-                order_dir
-            ));
+            let sort_is_geopoint = col
+                .fields
+                .iter()
+                .any(|f| f.name == sort_key && f.data_type == DataTypes::GeoPoint);
+            if sort_is_geopoint {
+                // Sort coordinates numerically by latitude, then longitude.
+                // Plain text ordering would put "10,..." before "9,...".
+                let quoted = quote_ident(sort_key);
+                base_query.push_str(&format!(
+                    " ORDER BY {} {}, {} {}",
+                    crabbase_core::geo::lat_sql(&quoted),
+                    order_dir,
+                    crabbase_core::geo::lng_sql(&quoted),
+                    order_dir
+                ));
+            } else {
+                base_query.push_str(&format!(
+                    " ORDER BY {} {}",
+                    quote_ident(sort_key),
+                    order_dir
+                ));
+            }
         }
 
         let limit_idx = bindings.len() + 1;
@@ -882,7 +911,8 @@ impl RecordsRepository {
         let mut bindings: Vec<String> = Vec::new();
 
         if !sql_context.is_admin()
-            && let Some(compiled) = Self::compile_rule(&col.view_rule, sql_context, 1)?
+            && let Some(compiled) =
+                Self::compile_rule(&col.view_rule, sql_context, 1, &column_types_of(&col))?
         {
             sql.push_str(&format!(" AND ({})", compiled.sql_clause));
             bindings = compiled.bindings;
@@ -943,8 +973,7 @@ impl RecordsRepository {
             if sql_context.data.is_none() {
                 sql_context.data = Some(serde_json::Value::Object(obj.clone()));
             }
-            self.check_upload_permission(&col.create_rule, &sql_context)
-                .await?;
+            self.check_upload_permission(&col, &sql_context).await?;
         }
 
         if col.collection_type.eq_ignore_ascii_case("auth") {
@@ -1143,8 +1172,12 @@ impl RecordsRepository {
         // The rule's placeholders must come after every SET parameter and the
         // id parameter. Enforcing it in the WHERE clause makes the rule apply
         // atomically to the row being updated.
-        let rule_clause =
-            Self::compile_rule(&col.update_rule, &sql_context, payload.data.len() + 1)?;
+        let rule_clause = Self::compile_rule(
+            &col.update_rule,
+            &sql_context,
+            payload.data.len() + 1,
+            &column_types_of(&col),
+        )?;
 
         let mut tx = self.db.begin().await?;
         let id_uuid = uuid::Uuid::parse_str(id).ok();
@@ -1347,7 +1380,8 @@ impl RecordsRepository {
         let col = col_repo.get_by_name(collection).await?;
 
         // Enforce delete_rule
-        let rule_clause = Self::compile_rule(&col.delete_rule, sql_context, 1)?;
+        let rule_clause =
+            Self::compile_rule(&col.delete_rule, sql_context, 1, &column_types_of(&col))?;
 
         let id_uuid = uuid::Uuid::parse_str(id).ok();
 

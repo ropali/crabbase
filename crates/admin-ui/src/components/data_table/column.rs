@@ -1,6 +1,7 @@
 use super::cell_value::CellValue;
 use crate::api::client::ApiClient;
 use crate::api::use_file_token;
+use crate::models::geopoint;
 use std::rc::Rc;
 use yew::prelude::*;
 
@@ -116,6 +117,47 @@ pub fn nullable_text_render(v: &CellValue, _on_view: Option<&Callback<ViewCellPa
         html! { <span class="font-body-sm text-body-sm text-outline italic">{ "N/A" }</span> }
     } else {
         html! { <span class="font-body-sm text-body-sm">{ v.display() }</span> }
+    }
+}
+
+pub fn geopoint_render(v: &CellValue, _on_view: Option<&Callback<ViewCellPayload>>) -> Html {
+    if v.is_null() {
+        return html! { <span class="font-body-sm text-body-sm text-outline italic">{ "N/A" }</span> };
+    }
+
+    let raw = v.display();
+    let text = geopoint::format_display(&raw);
+    let valid = geopoint::parse(&raw).is_ok();
+
+    html! {
+        <div
+            title={format!("Latitude, Longitude: {text}")}
+            class={classes!(
+                "inline-flex",
+                "items-center",
+                "gap-1.5",
+                "px-2",
+                "py-1",
+                "rounded-lg",
+                "border",
+                "max-w-[220px]",
+                if valid {
+                    "bg-surface-container-high/40 border-outline-variant/40"
+                } else {
+                    "bg-error/5 border-error/30"
+                }
+            )}
+        >
+            <span class={classes!(
+                "material-symbols-outlined",
+                "text-[14px]",
+                "shrink-0",
+                if valid { "text-primary" } else { "text-error" }
+            )}>
+                {"location_on"}
+            </span>
+            <span class="truncate font-code-md text-code-md text-on-surface">{ text }</span>
+        </div>
     }
 }
 

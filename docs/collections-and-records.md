@@ -103,7 +103,7 @@ curl -X POST http://localhost:8989/api/collections \
 | `Relation` | `UUID` reference | Requires `"related_to": "<collection>"` |
 | `Select` | `TEXT` | One of allowed values |
 | `Json` | `TEXT` | JSON data |
-| `GeoPoint` | `TEXT` | Placeholder (not a real geometry type yet) |
+| `GeoPoint` | `TEXT` | Canonical `"latitude,longitude"` string; latitude in -90..90, longitude in -180..180. Blank optional values become `null`. (Placeholder, not a real geometry type yet.) |
 
 Type names are case-insensitive; common legacy aliases like `text`, `editor`,
 `int`, `integer`, `bool`, `boolean`, `autodate`, and `datetime` are accepted.
@@ -311,6 +311,24 @@ curl -G 'http://localhost:8989/api/collections/tasks/records' \
 - **Context variables:**
   - `@request.auth.<field>` — current authenticated user's record fields
   - `@request.query.<param>` — value from the current request's query string
+
+### GeoPoint fields
+
+GeoPoint columns store and return canonical `"latitude,longitude"` strings
+(e.g. `"37.7749,-122.4194"`). Inputs are validated and normalized on write:
+whitespace is trimmed and numbers are canonicalized (`" 37.0 , -122.50 "` is
+stored as `"37,-122.5"`).
+
+- `=` / `!=` compare canonical coordinates; string literals in filters are
+  normalized the same way, so `location = ' 37.0 , -122.50 '` matches
+  `"37,-122.5"`.
+- `<`, `<=`, `>`, `>=` and `?sort=location` compare numerically by latitude,
+  then longitude (not lexicographically as text).
+- `~` / `!~` do case-insensitive substring matching on the stored text.
+- Optional blank values (`""` or `null`) are stored as `null`; invalid
+  coordinates or out-of-range values return `400`.
+- Spatial queries (radius/bounding box) are not supported yet without a
+  geometry extension.
 
 ### Access control and filters
 

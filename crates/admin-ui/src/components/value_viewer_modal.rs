@@ -1,4 +1,5 @@
 use crate::components::rich_text_renderer::{RICH_TEXT_CONTENT_CLASSES, rich_text_to_html};
+use crate::models::geopoint;
 use yew::prelude::*;
 
 #[derive(Properties, PartialEq, Clone)]
@@ -25,11 +26,27 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
         serde_json::from_str::<serde_json::Value>(val_str).ok()
     });
 
-    let is_json_type = props.data_type.to_lowercase() == "json" || parsed_json.is_some();
+    let is_geopoint_type = props.data_type.eq_ignore_ascii_case("geopoint");
+    let is_json_type =
+        !is_geopoint_type && (props.data_type.to_lowercase() == "json" || parsed_json.is_some());
     let is_rich_text_type = matches!(
         props.data_type.to_lowercase().as_str(),
         "richtext" | "editor"
     );
+    let parsed_geopoint = use_memo(props.value.clone(), |value| geopoint::parse(value).ok());
+    let content_label = if is_geopoint_type {
+        if parsed_geopoint.is_some() {
+            "Valid GeoPoint"
+        } else {
+            "Invalid GeoPoint"
+        }
+    } else if is_json_type {
+        "Valid JSON"
+    } else if is_rich_text_type {
+        "Markdown Content"
+    } else {
+        "Text Content"
+    };
 
     let pretty_json_str = use_memo(parsed_json.clone(), |json_opt| {
         if let Some(v) = json_opt.as_ref() {
@@ -121,7 +138,13 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
                                 </span>
                             </div>
                             <p class="font-label-xs text-label-xs text-on-surface-variant">
-                                { format!("{} characters", props.value.len()) }
+                                {
+                                    if is_geopoint_type {
+                                        "Latitude, longitude".to_string()
+                                    } else {
+                                        format!("{} characters", props.value.len())
+                                    }
+                                }
                             </p>
                         </div>
                     </div>
@@ -173,10 +196,24 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
                                     {"Rendered Markdown"}
                                 </div>
                             </button>
+                        } else if is_geopoint_type {
+                            <button
+                                onclick={set_mode_formatted}
+                                class={if *mode == ViewMode::Formatted {
+                                    "px-3 py-1 rounded-lg bg-surface font-label-xs text-label-xs font-bold text-primary shadow-sm transition-all"
+                                } else {
+                                    "px-3 py-1 rounded-lg font-label-xs text-label-xs text-on-surface-variant hover:text-on-surface transition-all"
+                                }}
+                            >
+                                <div class="flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-xs">{"location_on"}</span>
+                                    {"Coordinates"}
+                                </div>
+                            </button>
                         }
                         <button
                             onclick={set_mode_textbox}
-                            class={if *mode == ViewMode::BigTextbox || (!is_json_type && !is_rich_text_type && *mode == ViewMode::Formatted) {
+                            class={if *mode == ViewMode::BigTextbox || (!is_json_type && !is_rich_text_type && !is_geopoint_type && *mode == ViewMode::Formatted) {
                                 "px-3 py-1 rounded-lg bg-surface font-label-xs text-label-xs font-bold text-primary shadow-sm transition-all"
                             } else {
                                 "px-3 py-1 rounded-lg font-label-xs text-label-xs text-on-surface-variant hover:text-on-surface transition-all"
@@ -203,13 +240,7 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
                     </div>
 
                     <span class="text-body-xs font-body-xs text-on-surface-variant">
-                        if is_json_type {
-                            {"Valid JSON"}
-                        } else if is_rich_text_type {
-                            {"Markdown Content"}
-                        } else {
-                            {"Text Content"}
-                        }
+                        { content_label }
                     </span>
                 </div>
 
@@ -217,6 +248,46 @@ pub fn value_viewer_modal(props: &ValueViewerModalProps) -> Html {
                 <div class="flex-1 p-6 overflow-y-auto bg-surface-container-lowest custom-scrollbar">
                     {
                         match *mode {
+                            ViewMode::Formatted if is_geopoint_type => {
+                                if let Some(point) = parsed_geopoint.as_ref() {
+                                    html! {
+                                        <div class="flex flex-col gap-3">
+                                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                                <div class="bg-surface border border-outline-variant/60 rounded-xl p-4">
+                                                    <p class="text-[10px] uppercase tracking-wider font-bold text-on-surface-variant mb-1">
+                                                        {"Latitude"}
+                                                    </p>
+                                                    <p class="font-mono text-2xl text-on-surface">{ point.lat.to_string() }</p>
+                                                    <p class="text-body-xs text-on-surface-variant mt-1">{"-90 to 90"}</p>
+                                                </div>
+                                                <div class="bg-surface border border-outline-variant/60 rounded-xl p-4">
+                                                    <p class="text-[10px] uppercase tracking-wider font-bold text-on-surface-variant mb-1">
+                                                        {"Longitude"}
+                                                    </p>
+                                                    <p class="font-mono text-2xl text-on-surface">{ point.lng.to_string() }</p>
+                                                    <p class="text-body-xs text-on-surface-variant mt-1">{"-180 to 180"}</p>
+                                                </div>
+                                            </div>
+                                            <p class="text-body-xs text-on-surface-variant">
+                                                {"Stored as "}
+                                                <code class="font-mono text-on-surface">{ &props.value }</code>
+                                            </p>
+                                        </div>
+                                    }
+                                } else {
+                                    html! {
+                                        <div class="bg-error/5 border border-error/30 rounded-xl p-4 text-body-sm text-on-surface">
+                                            <div class="flex items-center gap-2 text-error font-semibold mb-1">
+                                                <span class="material-symbols-outlined text-base">{"error"}</span>
+                                                {"Invalid GeoPoint value"}
+                                            </div>
+                                            <p class="text-on-surface-variant">
+                                                {"Expected 'latitude,longitude' within -90..90 and -180..180."}
+                                            </p>
+                                        </div>
+                                    }
+                                }
+                            }
                             ViewMode::Formatted if is_json_type => {
                                 if let Some(json_val) = parsed_json.as_ref() {
                                     html! {

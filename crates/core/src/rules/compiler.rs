@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
+use crate::geo::GeoPoint;
 use crate::models::DataTypes;
 use crate::rules::parser::Expr;
+use crate::utils::string_utils::quote_ident;
 
 #[derive(Clone, Debug, Default)]
 pub struct SqlContext {
@@ -153,6 +155,14 @@ impl RulesSqlCompiler {
                     };
                 }
 
+                let left_geo = self.geopoint_column_name(left);
+                let right_geo = self.geopoint_column_name(right);
+                if matches!(op.as_str(), "=" | "!=" | "<" | "<=" | ">" | ">=")
+                    && (left_geo.is_some() || right_geo.is_some())
+                {
+                    return self.compile_geopoint_comparison(left, op, right, left_geo, right_geo);
+                }
+
                 let mut sql_left = self.compile(left)?;
                 let mut sql_right = self.compile(right)?;
 
@@ -203,6 +213,91 @@ impl RulesSqlCompiler {
             Expr::Null => Ok("NULL".to_string()),
             Expr::Number(val) => Ok(val.clone()),
         }
+    }
+
+    fn geopoint_column_name<'a>(&self, expr: &'a Expr) -> Option<&'a str> {
+        let Expr::Variable(name) = expr else {
+            return None;
+        };
+        match self.column_types.get(name) {
+            Some(DataTypes::GeoPoint) => Some(name.as_str()),
+            _ => None,
+        }
+    }
+
+    fn compile_geopoint_comparison(
+        &mut self,
+        left: &Expr,
+        op: &str,
+        right: &Expr,
+        left_geo: Option<&str>,
+        right_geo: Option<&str>,
+    ) -> Result<String, String> {
+        if matches!(op, "=" | "!=") {
+            // Exact matches against a literal stay as text equality so a
+            // regular btree index on the column can still be used. The literal
+            // is canonicalised first so whitespace/precision differences match.
+            if let (Some(field), Expr::Value(lit)) = (left_geo, right) {
+                let binding = self.geopoint_literal(field, lit)?.to_string();
+                self.bindings.push(binding);
+                let sql_left = self.compile(left)?;
+                let sql_right = format!("${}", self.bindings.len() + self.binding_offset);
+                return Ok(format!("({} {} {})", sql_left, op, sql_right));
+            }
+            if let (Expr::Value(lit), Some(field)) = (left, right_geo) {
+                let binding = self.geopoint_literal(field, lit)?.to_string();
+                self.bindings.push(binding);
+                let sql_left = format!("${}", self.bindings.len() + self.binding_offset);
+                let sql_right = self.compile(right)?;
+                return Ok(format!("({} {} {})", sql_left, op, sql_right));
+            }
+        }
+
+        // Ordering, and comparisons against dynamic values, use the numeric
+        // (latitude, longitude) tuple instead of lexicographic text order.
+        let sql_left = self.geopoint_operand(left, left_geo)?;
+        let sql_right = self.geopoint_operand(right, right_geo)?;
+        Ok(format!("({} {} {})", sql_left, op, sql_right))
+    }
+
+    fn geopoint_operand(
+        &mut self,
+        expr: &Expr,
+        geopoint_field: Option<&str>,
+    ) -> Result<String, String> {
+        if let Some(field) = geopoint_field {
+            return Ok(crate::geo::tuple_sql(&quote_ident(field)));
+        }
+
+        match expr {
+            Expr::Value(lit) => {
+                let point = GeoPoint::parse(lit)
+                    .map_err(|reason| format!("invalid geopoint literal '{lit}': {reason}"))?;
+                self.bindings.push(point.lat.to_string());
+                let lat_idx = self.bindings.len() + self.binding_offset;
+                self.bindings.push(point.lng.to_string());
+                let lng_idx = self.bindings.len() + self.binding_offset;
+                Ok(format!(
+                    "((${})::double precision, (${})::double precision)",
+                    lat_idx, lng_idx
+                ))
+            }
+            Expr::Variable(_) => {
+                let sql = self.compile(expr)?;
+                Ok(format!(
+                    "((split_part({sql}, ',', 1))::double precision, (split_part({sql}, ',', 2))::double precision)"
+                ))
+            }
+            _ => Err(
+                "GeoPoint comparisons require a 'latitude,longitude' string literal".to_string(),
+            ),
+        }
+    }
+
+    fn geopoint_literal(&self, field: &str, lit: &str) -> Result<GeoPoint, String> {
+        GeoPoint::parse(lit).map_err(|reason| {
+            format!("invalid geopoint literal '{lit}' for field '{field}': {reason}")
+        })
     }
 }
 
@@ -442,6 +537,93 @@ mod tests {
             compiler.bindings,
             vec!["2026-09-01".to_string(), "2026-12-31T23:59:59Z".to_string()]
         );
+    }
+
+    #[test]
+    fn test_compile_geopoint_equality_normalizes_literal() {
+        let context = SqlContext::default();
+        let mut column_types = HashMap::new();
+        column_types.insert("location".to_string(), DataTypes::GeoPoint);
+
+        let tokens = crate::rules::parser::tokenize("location = ' 37.0 , -122.50 '");
+        let expr = crate::rules::parser::RuleParser::new(tokens)
+            .parse()
+            .unwrap();
+        let mut compiler =
+            RulesSqlCompiler::new(context.clone()).with_column_types(column_types.clone());
+        let sql = compiler.compile(&expr).unwrap();
+        assert_eq!(sql, "(\"location\" = $1)");
+        assert_eq!(compiler.bindings, vec!["37,-122.5".to_string()]);
+
+        // Substring search remains a text ILIKE and does not parse coordinates.
+        let tokens = crate::rules::parser::tokenize("location ~ '37.77'");
+        let expr = crate::rules::parser::RuleParser::new(tokens)
+            .parse()
+            .unwrap();
+        let mut compiler = RulesSqlCompiler::new(context).with_column_types(column_types);
+        let sql = compiler.compile(&expr).unwrap();
+        assert_eq!(sql, "(\"location\" ILIKE ('%' || $1 || '%'))");
+        assert_eq!(compiler.bindings, vec!["37.77".to_string()]);
+    }
+
+    #[test]
+    fn test_compile_geopoint_ordering_uses_numeric_tuple() {
+        let context = SqlContext::default();
+        let mut column_types = HashMap::new();
+        column_types.insert("location".to_string(), DataTypes::GeoPoint);
+
+        let tokens = crate::rules::parser::tokenize("location >= '37.5, -122.5'");
+        let expr = crate::rules::parser::RuleParser::new(tokens)
+            .parse()
+            .unwrap();
+        let mut compiler =
+            RulesSqlCompiler::new(context.clone()).with_column_types(column_types.clone());
+        let sql = compiler.compile(&expr).unwrap();
+        assert_eq!(
+            sql,
+            "(((split_part(\"location\", ',', 1))::double precision, (split_part(\"location\", ',', 2))::double precision) >= (($1)::double precision, ($2)::double precision))"
+        );
+        assert_eq!(
+            compiler.bindings,
+            vec!["37.5".to_string(), "-122.5".to_string()]
+        );
+
+        // Reversed literal/column order keeps placeholder numbering left-to-right.
+        let tokens = crate::rules::parser::tokenize("'37.5, -122.5' < location");
+        let expr = crate::rules::parser::RuleParser::new(tokens)
+            .parse()
+            .unwrap();
+        let mut compiler = RulesSqlCompiler::new(context).with_column_types(column_types);
+        let sql = compiler.compile(&expr).unwrap();
+        assert_eq!(
+            sql,
+            "((($1)::double precision, ($2)::double precision) < ((split_part(\"location\", ',', 1))::double precision, (split_part(\"location\", ',', 2))::double precision))"
+        );
+        assert_eq!(
+            compiler.bindings,
+            vec!["37.5".to_string(), "-122.5".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_compile_geopoint_rejects_invalid_literals() {
+        let context = SqlContext::default();
+        let mut column_types = HashMap::new();
+        column_types.insert("location".to_string(), DataTypes::GeoPoint);
+
+        for input in ["location = '200,0'", "location > 'abc,def'"] {
+            let tokens = crate::rules::parser::tokenize(input);
+            let expr = crate::rules::parser::RuleParser::new(tokens)
+                .parse()
+                .unwrap();
+            let mut compiler =
+                RulesSqlCompiler::new(context.clone()).with_column_types(column_types.clone());
+            let err = compiler.compile(&expr).unwrap_err();
+            assert!(
+                err.contains("invalid geopoint literal"),
+                "unexpected error: {err}"
+            );
+        }
     }
 
     #[test]
