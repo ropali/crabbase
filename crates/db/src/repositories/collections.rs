@@ -235,13 +235,19 @@ impl CollectionRepository {
         )
         .expect("Failed to serialize indexes");
 
-        let mut options = serde_json::Map::new();
-        options.insert("secret".to_string(), random_str(None).into());
+        let auth_token = {
+            let mut token = serde_json::Map::new();
+            token.insert("secret".to_string(), random_str(None).into());
+            token.insert("duration".to_string(), 432000.into());
+            token
+        };
 
-        options.insert("duration".to_string(), 432000.into());
-
-        let options_json =
-            serde_json::to_string(&options).expect("Failed to serialized optional data.");
+        // The collection's `options` column uses the same shape as the seeded
+        // `_superusers` entry: `{ "authToken": { "secret": ..., "duration": ... } }`.
+        let options_json = serde_json::json!({
+            "authToken": serde_json::Value::Object(auth_token.clone()),
+        })
+        .to_string();
 
         let col_id = Uuid::new_v4().to_string();
 
@@ -280,7 +286,7 @@ impl CollectionRepository {
                 .cloned()
                 .collect(),
             options: CollectionOptions {
-                auth_token: Some(options),
+                auth_token: Some(auth_token),
             },
             created: Utc::now(),
             updated: Utc::now(),

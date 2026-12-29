@@ -145,6 +145,27 @@ pub fn sink() -> RealtimeSink {
     RealtimeSink::new(true)
 }
 
+pub async fn create_auth_collection(
+    pool: &PgPool,
+    name: &str,
+    public: bool,
+) -> crabbase_core::models::Collection {
+    let rule = public.then(String::new);
+    CollectionRepository::new(pool.clone())
+        .create(CreateCollectionRequest {
+            name: name.to_string(),
+            collection_type: Some("auth".to_string()),
+            columns: vec![text_col("name")],
+            list_rule: rule.clone(),
+            view_rule: rule.clone(),
+            create_rule: rule.clone(),
+            update_rule: rule.clone(),
+            delete_rule: rule,
+        })
+        .await
+        .expect("create auth collection")
+}
+
 pub async fn create_record(
     pool: &PgPool,
     collection: &str,
@@ -290,6 +311,12 @@ pub struct SseFrame {
     pub data: Value,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct SseItem {
+    pub frame: Option<SseFrame>,
+    pub comment: Option<String>,
+}
+
 pub struct SseStream {
     body: Body,
     buf: String,
@@ -303,15 +330,27 @@ impl SseStream {
         }
     }
 
-    /// Return the next parsed SSE frame, skipping comment/keepalive frames.
-    pub async fn next_frame(&mut self, timeout: Duration) -> Option<SseFrame> {
+    /// Return the next parsed SSE item: either a frame or a comment/keepalive.
+    pub async fn next_item(&mut self, timeout: Duration) -> Option<SseItem> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
             if let Some(idx) = self.buf.find("\n\n") {
                 let raw = self.buf[..idx].to_string();
                 self.buf.drain(..idx + 2);
                 if let Some(frame) = parse_frame(&raw) {
-                    return Some(frame);
+                    return Some(SseItem {
+                        frame: Some(frame),
+                        comment: None,
+                    });
+                }
+                let comment = raw
+                    .lines()
+                    .find_map(|line| line.strip_prefix(':').map(|c| c.trim().to_string()));
+                if let Some(comment) = comment {
+                    return Some(SseItem {
+                        frame: None,
+                        comment: Some(comment),
+                    });
                 }
                 continue;
             }
@@ -328,6 +367,23 @@ impl SseStream {
                     }
                 }
                 _ => return None,
+            }
+        }
+    }
+
+    /// Return the next parsed SSE frame, skipping comment/keepalive frames.
+    pub async fn next_frame(&mut self, timeout: Duration) -> Option<SseFrame> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return None;
+            }
+            match self.next_item(remaining).await? {
+                SseItem {
+                    frame: Some(frame), ..
+                } => return Some(frame),
+                _ => continue,
             }
         }
     }

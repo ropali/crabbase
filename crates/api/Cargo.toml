@@ -32,6 +32,7 @@ serde_json = { workspace = true }
 uuid = { workspace = true }
 sqlx = { workspace = true }
 bcrypt = { workspace = true }
+native-tls = "0.2"
 
 [lints]
 workspace = true

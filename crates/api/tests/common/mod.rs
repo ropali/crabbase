@@ -506,6 +506,39 @@ pub async fn create_record_auth(
     expect(res, StatusCode::OK).await
 }
 
+/// Create an auth collection with one verified member and return that member's
+/// access token. Used to check that admin-only endpoints reject a valid
+/// non-superuser token with 403.
+pub async fn create_regular_user_token(app: &TestApp, admin_token: &str) -> String {
+    let res = app
+        .post_json(
+            "/api/collections",
+            json!({
+                "name": "members",
+                "collection_type": "auth",
+                "columns": [{ "name": "name", "type": "text" }]
+            }),
+            Some(admin_token),
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    create_record_auth(
+        app,
+        "members",
+        json!({
+            "email": "member@example.com",
+            "password": "member_pw",
+            "name": "Member",
+            "verified": true
+        }),
+        admin_token,
+    )
+    .await;
+
+    login(app, "members", "member@example.com", "member_pw").await
+}
+
 /// Standard column definitions for quick test collection setup.
 pub fn text_col(name: &str) -> Value {
     json!({ "name": name, "type": "text", "index": false })

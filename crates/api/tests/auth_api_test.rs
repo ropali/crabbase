@@ -15,6 +15,8 @@ mod common;
 
 use axum::http::StatusCode;
 use common::{TestApp, expect, insert_superuser, login};
+use crabbase_auth::repositories::otp::OtpRepository;
+use crabbase_db::repositories::auth::UserRepository;
 use serde_json::json;
 
 // ─── Setup helpers ────────────────────────────────────────────────────────────
@@ -362,4 +364,139 @@ async fn test_public_user_registration_via_create_rule_empty() {
 
     let body = common::body_json(signup_res).await;
     assert_eq!(body["data"]["email"], "newuser@example.com");
+}
+
+// ─── Password Reset (email OTP) ───────────────────────────────────────────────
+
+#[tokio::test]
+async fn test_reset_password_requires_otp_and_new_password() {
+    let app = setup().await;
+
+    // Missing both fields -> 400.
+    let res = app
+        .post_json(
+            "/api/auth/_superusers/reset-password",
+            json!({ "email": "user@test.com" }),
+            None,
+        )
+        .await;
+    expect(res, StatusCode::BAD_REQUEST).await;
+
+    // Present OTP but missing new password -> 400.
+    let res = app
+        .post_json(
+            "/api/auth/_superusers/reset-password",
+            json!({ "email": "user@test.com", "otp": 123456 }),
+            None,
+        )
+        .await;
+    expect(res, StatusCode::BAD_REQUEST).await;
+
+    // Present new password but missing OTP -> 400.
+    let res = app
+        .post_json(
+            "/api/auth/_superusers/reset-password",
+            json!({ "email": "user@test.com", "new_pwd": "new_password" }),
+            None,
+        )
+        .await;
+    expect(res, StatusCode::BAD_REQUEST).await;
+}
+
+#[tokio::test]
+async fn test_forget_password_unknown_email_does_not_reveal_user() {
+    let app = setup().await;
+
+    // No app/mail settings are configured: an unknown email must still return
+    // the generic success response, without touching SMTP.
+    let res = app
+        .post_json(
+            "/api/auth/_superusers/forget-password",
+            json!({ "email": "nobody@test.com" }),
+            None,
+        )
+        .await;
+    let body = expect(res, StatusCode::OK).await;
+    assert!(
+        body.get("detail").is_some(),
+        "generic detail missing: {body}"
+    );
+}
+
+#[tokio::test]
+async fn test_password_reset_otp_flow_updates_password_once() {
+    let app = setup().await;
+    insert_superuser(&app.db.pool, "reset@test.com", "old_password").await;
+
+    let user = UserRepository::new(app.db.pool.clone())
+        .get_user_by_email("_superusers", "reset@test.com")
+        .await
+        .expect("lookup user")
+        .expect("user exists");
+    let otp = OtpRepository::new(app.db.pool.clone())
+        .generate_otp("_superusers", &user)
+        .await
+        .expect("generate otp");
+
+    // Wrong code is rejected and leaves the password unchanged.
+    let wrong_otp = if otp == 999_999 { 100_000 } else { otp + 1 };
+    let res = app
+        .post_json(
+            "/api/auth/_superusers/reset-password",
+            json!({
+                "email": "reset@test.com",
+                "otp": wrong_otp,
+                "new_pwd": "new_password"
+            }),
+            None,
+        )
+        .await;
+    expect(res, StatusCode::BAD_REQUEST).await;
+
+    login(&app, "_superusers", "reset@test.com", "old_password").await;
+
+    // Correct code updates the password and consumes the OTP.
+    let res = app
+        .post_json(
+            "/api/auth/_superusers/reset-password",
+            json!({
+                "email": "reset@test.com",
+                "otp": otp,
+                "new_pwd": "new_password"
+            }),
+            None,
+        )
+        .await;
+    expect(res, StatusCode::OK).await;
+
+    let old_login = app
+        .post_json(
+            "/api/auth/_superusers/login",
+            json!({ "email": "reset@test.com", "password": "old_password" }),
+            None,
+        )
+        .await;
+    expect(old_login, StatusCode::UNAUTHORIZED).await;
+
+    login(&app, "_superusers", "reset@test.com", "new_password").await;
+
+    // The same OTP cannot be replayed.
+    let replay = app
+        .post_json(
+            "/api/auth/_superusers/reset-password",
+            json!({
+                "email": "reset@test.com",
+                "otp": otp,
+                "new_pwd": "another_password"
+            }),
+            None,
+        )
+        .await;
+    expect(replay, StatusCode::BAD_REQUEST).await;
+
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM _otps")
+        .fetch_one(&app.db.pool)
+        .await
+        .expect("count otps");
+    assert_eq!(remaining, 0, "OTP row must be deleted after use");
 }

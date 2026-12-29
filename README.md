@@ -285,10 +285,11 @@ Because Crabbase delegates application state (records, sessions, settings) to Po
 
 ```sh
 make build                  # debug build
-make test                   # full suite: unit + DB + realtime + HTTP API (needs Postgres)
+make test                   # full suite: unit + DB + realtime + jobs + E2E + HTTP API (needs Postgres; S3 tests need floci)
 make test-unit              # fast unit tests (no database)
 make test-db                # DB repository tests
 make test-integration       # HTTP API integration tests
+make test-e2e               # full-stack E2E test against a real `crabbase serve` process
 make test crate=db          # a single suite (e.g. db, records, auth)
 make watch                  # bacon watch + auto-reload (serve)
 make watch-fe               # trunk dev server for the admin UI

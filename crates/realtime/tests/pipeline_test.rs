@@ -11,7 +11,7 @@ use common::{
 use crabbase_core::rules::compiler::SqlContext;
 use crabbase_db::repositories::collections::CollectionRepository;
 use crabbase_realtime::hub::Hub;
-use crabbase_realtime::outbox::{Op, Origin, RealtimeSink};
+use crabbase_realtime::outbox::{Op, Origin, RealtimeSink, row_to_event};
 use crabbase_realtime::reader::{CdcReader, CdcReaderConfig};
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -220,4 +220,81 @@ async fn reader_publishes_new_commits_and_skips_history() {
     assert_eq!(ev.op, Op::Insert);
     assert_eq!(ev.origin, Origin::Api);
     assert_ne!(ev.record_id.as_deref(), Some("old"));
+}
+
+#[tokio::test]
+async fn out_of_order_commit_is_skipped_by_cursor_query_known_caveat() {
+    let db = TestDb::new("rt_order").await;
+    let sink = RealtimeSink::new(true);
+
+    // Transaction A emits first and gets the lower BIGSERIAL id, but stays open.
+    let mut slow = db.pool.begin().await.unwrap();
+    sink.emit_tx(
+        &mut slow,
+        "notes",
+        Op::Insert,
+        Some("slow"),
+        Some(&json!({"id": "slow", "title": "slow"})),
+        None,
+        Origin::Api,
+    )
+    .await
+    .unwrap();
+
+    // Transaction B emits second, gets a higher id, and commits first.
+    let mut fast = db.pool.begin().await.unwrap();
+    sink.emit_tx(
+        &mut fast,
+        "notes",
+        Op::Insert,
+        Some("fast"),
+        Some(&json!({"id": "fast", "title": "fast"})),
+        None,
+        Origin::Api,
+    )
+    .await
+    .unwrap();
+    fast.commit().await.unwrap();
+
+    // What the reader's cursor scan sees at this moment: only B (higher id).
+    let rows = sqlx::query(
+        "SELECT id, collection, op, record_id, record, old_record, committed_at, origin
+         FROM _crabbase_outbox WHERE id > 0 ORDER BY id",
+    )
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    let first_batch: Vec<_> = rows.iter().map(row_to_event).collect();
+    assert_eq!(first_batch.len(), 1);
+    assert_eq!(first_batch[0].record_id.as_deref(), Some("fast"));
+    let cursor = first_batch[0].id;
+
+    // A commits later with its already-allocated lower id.
+    slow.commit().await.unwrap();
+    let all = outbox_events(&db.pool).await;
+    assert_eq!(all.len(), 2);
+    let slow_event = all
+        .iter()
+        .find(|event| event.record_id.as_deref() == Some("slow"))
+        .expect("slow commit present");
+    assert!(
+        slow_event.id < cursor,
+        "lower id was allocated before the fast transaction committed"
+    );
+
+    // A cursor-based reader that advanced past `cursor` misses the late commit.
+    // This test documents the known ordering caveat; update it if the cursor
+    // semantics are hardened (e.g. commit-order sequencing).
+    let missed = sqlx::query(
+        "SELECT id, collection, op, record_id, record, old_record, committed_at, origin
+         FROM _crabbase_outbox WHERE id > $1 ORDER BY id",
+    )
+    .bind(cursor)
+    .fetch_all(&db.pool)
+    .await
+    .unwrap();
+    assert!(
+        missed.is_empty(),
+        "documented caveat: late lower-id commit is not returned by id > cursor"
+    );
 }

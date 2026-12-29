@@ -4,7 +4,7 @@ DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/crabbase
 LOGS_DATABASE_URL ?= postgres://postgres:postgres@localhost:5432/cb_logs
 LOGS_SCHEMA ?= logs
 
-.PHONY: validate run release release-tag build test test-unit test-db test-integration test-matrix test-raw test-raw-unit test-raw-integration cargo-test watch serve admin db-drop db-reset drop-tables logs-clear logs-truncate
+.PHONY: validate run release release-tag build test test-unit test-db test-integration test-e2e test-matrix test-raw test-raw-unit test-raw-integration cargo-test watch serve admin db-drop db-reset drop-tables logs-clear logs-truncate
 
 validate:
 	cargo check
@@ -60,6 +60,11 @@ test-integration:
 	else \
 		DATABASE_URL="$(DATABASE_URL)" ./scripts/run_tests.sh api; \
 	fi
+
+# Run the full end-to-end stack test against a real `crabbase serve` process
+# (spawns the binary, Postgres, realtime SSE, jobs, backups, logs)
+test-e2e:
+	@DATABASE_URL="$(DATABASE_URL)" ./scripts/run_tests.sh e2e
 
 # Run Crabbase Feature Matrix report
 # Usage:

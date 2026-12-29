@@ -105,6 +105,19 @@ SUBSUITE_NAME_MAP = {
     "response_sanitization_test": "Response Sanitization",
     "field_types_test": "All 13 Field Types",
     "settings_api_test": "Settings API",
+    "backups_api_test": "Backups & Cron API",
+    "backup_s3_test": "S3 Backups (floci)",
+    "email_delivery_test": "SMTP Password Reset",
+    "jobs_api_test": "Jobs API",
+    "admin_access_test": "Admin Access Guard",
+    "file_access_test": "Protected Files",
+    "logs_api_test": "Activity Logs API",
+    "health_test": "Health Probe",
+    "date_field_test": "Date Field",
+    "e2e_core_test": "E2E: Core, Files & Shutdown",
+    "e2e_realtime_test": "E2E: Realtime SSE",
+    "e2e_jobs_backup_test": "E2E: Jobs & Backups",
+    "e2e_logs_test": "E2E: Audit Logs",
 }
 
 # CLI shorthands: e.g. `./scripts/run_tests.sh records` -> `records_api_test`
@@ -119,6 +132,10 @@ SUITE_ALIASES = {
     "sanitize": "response_sanitization_test",
     "settings": "settings_api_test",
     "collections": "collections_api_test",
+    "backups": "backups_api_test",
+    "s3": "backup_s3_test",
+    "email": "email_delivery_test",
+    "jobs": "jobs_api_test",
 }
 
 
@@ -811,6 +828,34 @@ def main():
                     ],
                 ),
                 (
+                    "🛠️ Jobs & Backup Tests (crabbase_jobs)",
+                    [
+                        "cargo",
+                        "test",
+                        "-p",
+                        "crabbase_jobs",
+                        "--no-fail-fast",
+                        "--",
+                        "--nocapture",
+                    ],
+                ),
+                (
+                    "🌍 Full End-to-End Stack Test (crabbase)",
+                    [
+                        "cargo",
+                        "test",
+                        "-p",
+                        "crabbase",
+                        "--test", "e2e_core_test",
+                        "--test", "e2e_realtime_test",
+                        "--test", "e2e_jobs_backup_test",
+                        "--test", "e2e_logs_test",
+                        "--no-fail-fast",
+                        "--",
+                        "--nocapture",
+                    ],
+                ),
+                (
                     "🌐 HTTP API Tests (crabbase_api)",
                     [
                         "cargo",
@@ -864,6 +909,34 @@ def main():
                 ],
             ),
             (
+                "🛠️ Jobs & Backup Tests (crabbase_jobs)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase_jobs",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
+            ),
+            (
+                "🌍 Full End-to-End Stack Test (crabbase)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase",
+                    "--test", "e2e_core_test",
+                    "--test", "e2e_realtime_test",
+                    "--test", "e2e_jobs_backup_test",
+                    "--test", "e2e_logs_test",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
+            ),
+            (
                 "🌐 HTTP API Tests (crabbase_api)",
                 ["cargo", "test", "-p", "crabbase_api", "--tests", "--no-fail-fast", "--", "--nocapture"],
             ),
@@ -899,6 +972,18 @@ def main():
                     "--nocapture",
                 ],
             ),
+            (
+                "🛠️ Jobs & Backup Tests (crabbase_jobs)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase_jobs",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
+            ),
         ]
     elif mode in ["api", "integration", "http"]:
         print_banner("HTTP API INTEGRATION TESTS", db_url)
@@ -906,6 +991,26 @@ def main():
             (
                 "🌐 HTTP API Integration Tests (crabbase_api)",
                 ["cargo", "test", "-p", "crabbase_api", "--tests", "--no-fail-fast", "--", "--nocapture"],
+            )
+        ]
+    elif mode in ["e2e", "end-to-end"]:
+        print_banner("FULL END-TO-END STACK TEST", db_url)
+        test_suites_to_run = [
+            (
+                "🌍 Full End-to-End Stack Test (crabbase)",
+                [
+                    "cargo",
+                    "test",
+                    "-p",
+                    "crabbase",
+                    "--test", "e2e_core_test",
+                    "--test", "e2e_realtime_test",
+                    "--test", "e2e_jobs_backup_test",
+                    "--test", "e2e_logs_test",
+                    "--no-fail-fast",
+                    "--",
+                    "--nocapture",
+                ],
             )
         ]
     elif mode in ["realtime", "rt"]:

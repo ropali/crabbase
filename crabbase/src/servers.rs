@@ -231,11 +231,14 @@ pub async fn run_server(
     config: &Config,
     db_pool: Pool<Postgres>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let display_addr = config.server_bind_addr.replace("0.0.0.0", "localhost");
+    let listener = TcpListener::bind(&config.server_bind_addr).await?;
+    let bound_addr = listener
+        .local_addr()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| config.server_bind_addr.clone());
+    let display_addr = bound_addr.replace("0.0.0.0", "localhost");
     info!("Starting API server on http://{}/api", display_addr);
     info!("To access Admin Dashboard, run: cargo run -- admin (or make admin)");
-
-    let listener = TcpListener::bind(&config.server_bind_addr).await?;
 
     let realtime = start_realtime(config, &db_pool);
     let app_state = AppState {

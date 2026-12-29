@@ -9,6 +9,8 @@ logs/*
 
 .env
 
+__pycache__/
+
 crates/admin-ui/dist/
 
 crabbase.toml

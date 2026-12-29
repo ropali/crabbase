@@ -108,18 +108,6 @@ async fn create_auth_collection(app: &TestApp, token: &str, name: &str) {
         )
         .await;
     expect(patch_res, StatusCode::OK).await;
-
-    // Collection creation currently stores the auth secret at the top level
-    // instead of under `authToken`. Normalize it here so login works.
-    sqlx::query(
-        "UPDATE _collections
-         SET options = jsonb_build_object('authToken', options)
-         WHERE name = $1 AND NOT (options ? 'authToken')",
-    )
-    .bind(name)
-    .execute(&app.db.pool)
-    .await
-    .expect("configure auth collection token");
 }
 
 /// Create a user in an auth collection and log them in.

@@ -7,12 +7,15 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{StatusCode, Version};
 use common::{
-    SseStream, TestDb, create_collection, create_record, hidden_text_col, insert_superuser_token,
-    json_body, open_sse, outbox_events, test_config, test_router, test_state, text_col,
-    wait_for_connections,
+    SseStream, TestDb, create_auth_collection, create_collection, create_record, hidden_text_col,
+    insert_superuser_token, json_body, open_sse, outbox_events, test_config, test_router,
+    test_state, text_col, update_record, wait_for_connections,
 };
 use crabbase_auth::auth::{TokenParams, TokenType, create_token};
+use crabbase_core::models::CreateCollectionRequest;
+use crabbase_db::repositories::collections::CollectionRepository;
 use crabbase_realtime::RealtimeState;
+use crabbase_realtime::auth::{Identity, SubscriptionRule, compile_subscription_rule};
 use crabbase_realtime::hub::Hub;
 use crabbase_realtime::outbox::{ChangeEvent, Op, Origin};
 use serde_json::{Value, json};
@@ -679,6 +682,418 @@ async fn headers_stats_and_connection_admission_lifetime() {
 
     let third = open_sse(&router, "/api/realtime?topics=notes", None, None).await;
     assert_eq!(third.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn auth_collection_events_sanitize_secrets_and_email_visibility() {
+    let (db, state, router) = setup("sse_auth").await;
+    let collection = create_auth_collection(&db.pool, "users", true).await;
+
+    let alice = create_record(
+        &db.pool,
+        "users",
+        json!({
+            "email": "alice@example.com",
+            "password": "alice-secret-pw",
+            "name": "Alice",
+            "verified": true
+        }),
+    )
+    .await;
+    let bob = create_record(
+        &db.pool,
+        "users",
+        json!({
+            "email": "bob@example.com",
+            "password": "bob-secret-pw",
+            "name": "Bob",
+            "verified": true
+        }),
+    )
+    .await;
+    update_record(
+        &db.pool,
+        "users",
+        &alice.id,
+        json!({"name": "Alice Updated"}),
+    )
+    .await;
+
+    let admin_token = insert_superuser_token(&db.pool).await;
+    let alice_token_key: String =
+        sqlx::query_scalar("SELECT token_key FROM users WHERE id = $1::uuid")
+            .bind(&alice.id)
+            .fetch_one(&db.pool)
+            .await
+            .expect("alice token_key");
+    let collection_secret = collection
+        .options
+        .auth_token
+        .as_ref()
+        .and_then(|t| t.get("secret"))
+        .and_then(Value::as_str)
+        .expect("collection auth secret");
+    let alice_token = create_token(TokenParams {
+        user_id: &alice.id,
+        collection_id: &collection.id,
+        collection_name: &collection.name,
+        secret: &format!("{collection_secret}-{alice_token_key}"),
+        token_type: TokenType::Auth,
+        duration: Some(3600),
+        jti: None,
+        family_id: None,
+    })
+    .expect("alice token");
+
+    async fn replay_users(
+        router: &Router,
+        state: &RealtimeState,
+        token: Option<&str>,
+    ) -> Vec<common::SseFrame> {
+        let res = open_sse(router, "/api/realtime?topics=users", token, Some("0")).await;
+        assert_eq!(res.status(), StatusCode::OK, "token={token:?}");
+        let mut stream = SseStream::new(res);
+        let mut frames = Vec::new();
+        for _ in 0..3 {
+            frames.push(
+                stream
+                    .next_change(Duration::from_secs(2))
+                    .await
+                    .expect("auth collection change frame"),
+            );
+        }
+        assert!(
+            stream
+                .next_change(Duration::from_millis(200))
+                .await
+                .is_none(),
+            "unexpected extra auth event"
+        );
+        drop(stream);
+        wait_for_connections(state, 0).await;
+        frames
+    }
+
+    fn find_user_event<'a>(
+        frames: &'a [common::SseFrame],
+        user_id: &str,
+        op: &str,
+    ) -> &'a common::SseFrame {
+        frames
+            .iter()
+            .find(|frame| {
+                frame.data["op"] == json!(op) && frame.data["record"]["id"] == json!(user_id)
+            })
+            .unwrap_or_else(|| panic!("missing {op} event for {user_id}: {frames:?}"))
+    }
+
+    // 1. Anonymous: secrets stripped and email hidden (emailVisibility = false).
+    let anonymous = replay_users(&router, &state, None).await;
+    for frame in &anonymous {
+        for side in ["record", "old_record"] {
+            if let Some(record) = frame.data.get(side).and_then(Value::as_object) {
+                assert!(
+                    !record.contains_key("password"),
+                    "leaked password: {frame:?}"
+                );
+                assert!(
+                    !record.contains_key("token_key") && !record.contains_key("tokenKey"),
+                    "leaked token_key: {frame:?}"
+                );
+                assert!(!record.contains_key("email"), "leaked email: {frame:?}");
+            }
+        }
+    }
+    let alice_update = find_user_event(&anonymous, &alice.id, "UPDATE");
+    assert_eq!(alice_update.data["record"]["name"], "Alice Updated");
+    assert_eq!(alice_update.data["old_record"]["name"], "Alice");
+    assert!(alice_update.data["old_record"].get("email").is_none());
+
+    // 2. Owner: sees own email (including old_record) but not Bob's.
+    let owner = replay_users(&router, &state, Some(&alice_token)).await;
+    let alice_insert = find_user_event(&owner, &alice.id, "INSERT");
+    assert_eq!(alice_insert.data["record"]["email"], "alice@example.com");
+    assert!(alice_insert.data["record"].get("password").is_none());
+    let alice_update = find_user_event(&owner, &alice.id, "UPDATE");
+    assert_eq!(alice_update.data["record"]["email"], "alice@example.com");
+    assert_eq!(
+        alice_update.data["old_record"]["email"],
+        "alice@example.com"
+    );
+    assert!(alice_update.data["old_record"].get("token_key").is_none());
+    let bob_insert = find_user_event(&owner, &bob.id, "INSERT");
+    assert!(bob_insert.data["record"].get("email").is_none());
+
+    // 3. Admin: sees every user's email but never password/token_key.
+    let admin = replay_users(&router, &state, Some(&admin_token)).await;
+    let alice_insert = find_user_event(&admin, &alice.id, "INSERT");
+    let bob_insert = find_user_event(&admin, &bob.id, "INSERT");
+    assert_eq!(alice_insert.data["record"]["email"], "alice@example.com");
+    assert_eq!(bob_insert.data["record"]["email"], "bob@example.com");
+    for frame in &admin {
+        for side in ["record", "old_record"] {
+            if let Some(record) = frame.data.get(side).and_then(Value::as_object) {
+                assert!(
+                    !record.contains_key("password"),
+                    "leaked password: {frame:?}"
+                );
+                assert!(
+                    !record.contains_key("token_key"),
+                    "leaked token_key: {frame:?}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn postgres_fallback_rule_filters_events_and_fails_closed() {
+    let (db, state, router) = setup("sse_pg_rule").await;
+    let collection = CollectionRepository::new(db.pool.clone())
+        .create(CreateCollectionRequest {
+            name: "gated".to_string(),
+            collection_type: None,
+            columns: vec![text_col("status")],
+            list_rule: Some("status = @request.query.status".to_string()),
+            view_rule: Some(String::new()),
+            create_rule: Some(String::new()),
+            update_rule: Some(String::new()),
+            delete_rule: Some(String::new()),
+        })
+        .await
+        .expect("create gated collection");
+
+    let rule = compile_subscription_rule(&collection, &Identity::anonymous())
+        .expect("compile subscription rule");
+    assert!(
+        matches!(rule, SubscriptionRule::Postgres { .. }),
+        "expected Postgres fallback rule, got {rule:?}"
+    );
+
+    // The SSE rule context has no query values, so @request.query.status binds "".
+    create_record(&db.pool, "gated", json!({"status": ""})).await;
+    create_record(&db.pool, "gated", json!({"status": "published"})).await;
+
+    let res = open_sse(&router, "/api/realtime?topics=gated", None, Some("0")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut stream = SseStream::new(res);
+    let frame = stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("matching row delivered by Postgres rule");
+    assert_eq!(frame.data["record"]["status"], "");
+    assert!(
+        stream
+            .next_change(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "non-matching row must be filtered by the Postgres rule"
+    );
+    drop(stream);
+    wait_for_connections(&state, 0).await;
+
+    // SQL evaluation errors fail closed (deny).
+    let broken = SubscriptionRule::Postgres {
+        table: "\"table_that_does_not_exist\"".to_string(),
+        clause: "TRUE".to_string(),
+        bindings: vec![],
+    };
+    assert!(
+        !broken
+            .allows(&db.pool, Some(&json!({"id": "x"})), "gated", None)
+            .await,
+        "Postgres rule errors must deny"
+    );
+}
+
+#[tokio::test]
+async fn multiple_clients_receive_only_their_topics_and_count_tracks_connections() {
+    let (db, state, router) = setup("sse_fanout").await;
+    create_collection(&db.pool, "notes", vec![text_col("title")], true).await;
+    create_collection(&db.pool, "orders", vec![text_col("title")], false).await;
+    let admin_token = insert_superuser_token(&db.pool).await;
+
+    assert_eq!(state.hub.connection_count(), 0);
+
+    let notes_res = open_sse(&router, "/api/realtime?topics=notes", None, None).await;
+    assert_eq!(notes_res.status(), StatusCode::OK);
+    let orders_res = open_sse(
+        &router,
+        "/api/realtime?topics=orders",
+        Some(&admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(orders_res.status(), StatusCode::OK);
+    assert_eq!(state.hub.connection_count(), 2);
+
+    let mut notes_stream = SseStream::new(notes_res);
+    let mut orders_stream = SseStream::new(orders_res);
+
+    state
+        .hub
+        .event_sender()
+        .send(ChangeEvent {
+            id: 1,
+            collection: "notes".to_string(),
+            op: Op::Insert,
+            record_id: Some("n1".to_string()),
+            record: Some(json!({"id": "n1", "title": "note"})),
+            old_record: None,
+            committed_at: chrono::Utc::now(),
+            origin: Origin::Api,
+        })
+        .unwrap();
+    state
+        .hub
+        .event_sender()
+        .send(ChangeEvent {
+            id: 2,
+            collection: "orders".to_string(),
+            op: Op::Insert,
+            record_id: Some("o1".to_string()),
+            record: Some(json!({"id": "o1", "title": "order"})),
+            old_record: None,
+            committed_at: chrono::Utc::now(),
+            origin: Origin::Api,
+        })
+        .unwrap();
+
+    let note = notes_stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("notes client receives its event");
+    assert_eq!(note.data["collection"], "notes");
+    assert_eq!(note.data["seq"], 1);
+
+    let order = orders_stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("orders client receives its event");
+    assert_eq!(order.data["collection"], "orders");
+    assert_eq!(order.data["seq"], 2);
+
+    assert!(
+        notes_stream
+            .next_change(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "notes client received another topic's event"
+    );
+    assert!(
+        orders_stream
+            .next_change(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "orders client received another topic's event"
+    );
+
+    drop(notes_stream);
+    drop(orders_stream);
+    wait_for_connections(&state, 0).await;
+}
+
+#[tokio::test]
+async fn heartbeat_keepalive_arrives_without_disrupting_change_frames() {
+    let db = TestDb::new("sse_heartbeat").await;
+    let mut config = test_config();
+    config.heartbeat_secs = 1;
+    let state = test_state(db.pool.clone(), config);
+    let router = test_router(state.clone());
+    create_collection(&db.pool, "notes", vec![text_col("title")], true).await;
+
+    let res = open_sse(&router, "/api/realtime?topics=notes", None, None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut stream = SseStream::new(res);
+
+    let item = stream
+        .next_item(Duration::from_secs(3))
+        .await
+        .expect("keepalive frame within 3s");
+    let comment = item
+        .comment
+        .unwrap_or_else(|| panic!("expected keepalive comment, got frame {:?}", item.frame));
+    assert!(
+        comment.contains("keepalive"),
+        "unexpected keepalive comment: {comment:?}"
+    );
+
+    state
+        .hub
+        .event_sender()
+        .send(ChangeEvent {
+            id: 1,
+            collection: "notes".to_string(),
+            op: Op::Insert,
+            record_id: Some("n1".to_string()),
+            record: Some(json!({"id": "n1", "title": "after keepalive"})),
+            old_record: None,
+            committed_at: chrono::Utc::now(),
+            origin: Origin::Api,
+        })
+        .unwrap();
+    let change = stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("change frame after keepalive");
+    assert_eq!(change.data["seq"], 1);
+    assert_eq!(change.data["record"]["title"], "after keepalive");
+
+    drop(stream);
+    wait_for_connections(&state, 0).await;
+}
+
+#[tokio::test]
+async fn reconnect_after_router_restart_replays_missed_events_from_same_db() {
+    let db = TestDb::new("sse_restart").await;
+    create_collection(&db.pool, "notes", vec![text_col("title")], true).await;
+    create_record(&db.pool, "notes", json!({"title": "before restart"})).await;
+
+    // First "process": state + router/hub.
+    let state1 = test_state(db.pool.clone(), test_config());
+    let router1 = test_router(state1.clone());
+    let res = open_sse(&router1, "/api/realtime?topics=notes", None, Some("0")).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut stream = SseStream::new(res);
+    let first = stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("pre-restart event");
+    let cursor = first.id.clone().expect("cursor");
+    drop(stream);
+    drop(router1);
+    drop(state1);
+
+    // Changes while the old process is gone.
+    create_record(&db.pool, "notes", json!({"title": "missed one"})).await;
+    create_record(&db.pool, "notes", json!({"title": "missed two"})).await;
+
+    // Fresh process state/router against the same database.
+    let state2 = test_state(db.pool.clone(), test_config());
+    let router2 = test_router(state2.clone());
+    let res = open_sse(&router2, "/api/realtime?topics=notes", None, Some(&cursor)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut stream = SseStream::new(res);
+    let one = stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("first missed event after restart");
+    let two = stream
+        .next_change(Duration::from_secs(2))
+        .await
+        .expect("second missed event after restart");
+    assert_eq!(one.data["record"]["title"], "missed one");
+    assert_eq!(two.data["record"]["title"], "missed two");
+    assert!(one.id.as_deref().unwrap().parse::<i64>().unwrap() > cursor.parse::<i64>().unwrap());
+    assert!(two.id.as_deref().unwrap().parse::<i64>().unwrap() > cursor.parse::<i64>().unwrap());
+    assert!(
+        stream
+            .next_change(Duration::from_millis(200))
+            .await
+            .is_none()
+    );
+    drop(stream);
+    wait_for_connections(&state2, 0).await;
 }
 
 #[tokio::test]
