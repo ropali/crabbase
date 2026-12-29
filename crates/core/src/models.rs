@@ -410,12 +410,15 @@ impl Column {
             return Ok(TypedValue::Null(self.data_type.clone()));
         }
 
-        // A blank value for an optional URL/email means "not set". The admin UI
-        // and many API clients send "" for untouched optional inputs, so
-        // validating it as a URL/email would reject otherwise valid create and
+        // A blank value for an optional URL/email/geopoint means "not set".
+        // The admin UI and many API clients send "" for untouched optional
+        // inputs, so validating it would reject otherwise valid create and
         // update requests (e.g. a record with an empty `cover_image`).
         if !self.required
-            && matches!(&self.data_type, DataTypes::Url | DataTypes::Email)
+            && matches!(
+                &self.data_type,
+                DataTypes::Url | DataTypes::Email | DataTypes::GeoPoint
+            )
             && let Value::String(s) = val
             && s.trim().is_empty()
         {
@@ -646,21 +649,14 @@ impl Column {
             DataTypes::Json => Ok(TypedValue::Json(val.clone())),
 
             DataTypes::GeoPoint => match val {
-                Value::String(s) => {
-                    // Validates format "lat,lng"
-                    let parts: Vec<&str> = s.split(',').map(str::trim).collect();
-                    if parts.len() == 2
-                        && parts[0].parse::<f64>().is_ok()
-                        && parts[1].parse::<f64>().is_ok()
-                    {
-                        Ok(TypedValue::Text(s.clone()))
-                    } else {
-                        Err(format!(
-                            "field '{}' must be formatted as 'latitude,longitude'",
+                Value::String(s) => crate::geo::GeoPoint::parse(s)
+                    .map(|point| TypedValue::Text(point.to_string()))
+                    .map_err(|reason| {
+                        format!(
+                            "field '{}' must be a geopoint formatted as 'latitude,longitude' within -90..90 and -180..180 ({reason})",
                             self.name
-                        ))
-                    }
-                }
+                        )
+                    }),
                 _ => Err(format!("field '{}' must be a geopoint string", self.name)),
             },
         }
@@ -1253,6 +1249,82 @@ mod tests {
         assert!(
             col_geo
                 .coerce_value(&serde_json::json!("invalid_geo"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn test_coerce_geopoint_bounds_and_normalization() {
+        let col_geo = Column {
+            name: "location".into(),
+            data_type: DataTypes::GeoPoint,
+            ..Default::default()
+        };
+
+        // Surrounding whitespace is trimmed and the value is stored canonically.
+        assert_eq!(
+            col_geo
+                .coerce_value(&serde_json::json!(" 37.7749 , -122.4194 "))
+                .unwrap(),
+            TypedValue::Text("37.7749,-122.4194".into())
+        );
+        assert_eq!(
+            col_geo
+                .coerce_value(&serde_json::json!("37.0,-122.50"))
+                .unwrap(),
+            TypedValue::Text("37,-122.5".into())
+        );
+
+        // Boundary coordinates are valid.
+        for valid in ["0,0", "90,180", "-90,-180", "45.5,-0.5"] {
+            assert!(
+                col_geo.coerce_value(&serde_json::json!(valid)).is_ok(),
+                "expected {valid} to be accepted"
+            );
+        }
+
+        // Out-of-range coordinates and non-finite numbers are rejected.
+        for invalid in [
+            "90.1,0",
+            "-90.1,0",
+            "0,180.1",
+            "0,-180.1",
+            "NaN,0",
+            "0,NaN",
+            "inf,0",
+            "0,-inf",
+            "invalid_geo",
+            "1",
+            "1,2,3",
+        ] {
+            assert!(
+                col_geo.coerce_value(&serde_json::json!(invalid)).is_err(),
+                "expected {invalid:?} to be rejected"
+            );
+        }
+
+        // Blank optional values are "not set"; required ones are rejected.
+        assert_eq!(
+            col_geo.coerce_value(&serde_json::json!("")).unwrap(),
+            TypedValue::Null(DataTypes::GeoPoint)
+        );
+        let required_geo = Column {
+            name: "location".into(),
+            data_type: DataTypes::GeoPoint,
+            required: true,
+            ..Default::default()
+        };
+        assert!(required_geo.coerce_value(&serde_json::json!(" ")).is_err());
+
+        // Non-string payloads are rejected.
+        assert!(
+            col_geo
+                .coerce_value(&serde_json::json!([37.7749, -122.4194]))
+                .is_err()
+        );
+        assert!(
+            col_geo
+                .coerce_value(&serde_json::json!({"lat": 37.7749, "lng": -122.4194}))
                 .is_err()
         );
     }

@@ -107,7 +107,7 @@ fn sample_value(field: &Field) -> serde_json::Value {
         "file" => serde_json::json!("filename.txt"),
         "email" => serde_json::json!("user@example.com"),
         "url" => serde_json::json!("https://example.com"),
-        "geopoint" => serde_json::json!("0,0"),
+        "geopoint" => serde_json::json!(crate::models::geopoint::PLACEHOLDER),
         "password" => serde_json::json!("password123"),
         "select" => serde_json::json!("option"),
         "richtext" | "editor" => serde_json::json!("<p>Example content</p>"),

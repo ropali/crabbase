@@ -500,13 +500,21 @@ pub fn create_record_drawer(props: &CreateRecordDrawerProps) -> Html {
                                                             />
                                                         }
                                                     } else if dt == "geopoint" {
+                                                        let on_geo_change = {
+                                                            let on_dynamic_field_change = on_dynamic_field_change.clone();
+                                                            let key = key.clone();
+                                                            Callback::from(move |val: String| {
+                                                                on_dynamic_field_change.emit((key.clone(), val));
+                                                            })
+                                                        };
                                                         html! {
-                                                            <div class="group" key={f.name.clone()}>
-                                                                <label class="block font-label-xs text-label-xs text-on-surface-variant mb-1 flex items-center gap-1">
-                                                                    <span class="material-symbols-outlined text-[14px]">{icon}</span> {label_text}
-                                                                </label>
-                                                                <input class="w-full bg-white border border-outline-variant rounded p-3 font-body-sm text-body-sm text-on-surface font-code-md text-code-md focus:ring-secondary focus:border-transparent outline-none" placeholder="37.7749,-122.4194" type="text" value={current_val} oninput={on_input} />
-                                                            </div>
+                                                            <crate::components::GeoPointField
+                                                                key={f.name.clone()}
+                                                                label={label_text}
+                                                                value={current_val}
+                                                                required={f.required}
+                                                                on_change={on_geo_change}
+                                                            />
                                                         }
                                                     } else if dt == "file" {
                                                         let on_file_change = {

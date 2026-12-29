@@ -20,7 +20,11 @@ use crabbase_core::{
 
 /// Compiles an access rule with a synthetic request context so syntax errors
 /// are rejected when the rule is saved, not when it is later used in a query.
-fn validate_rule(name: &str, rule: &Option<String>) -> Result<(), RepositoryError> {
+fn validate_rule(
+    name: &str,
+    rule: &Option<String>,
+    column_types: &HashMap<String, DataTypes>,
+) -> Result<(), RepositoryError> {
     let Some(expr) = rule
         .as_deref()
         .map(str::trim)
@@ -37,7 +41,8 @@ fn validate_rule(name: &str, rule: &Option<String>) -> Result<(), RepositoryErro
             field: Some(name.to_string()),
         })?;
 
-    let mut compiler = RulesSqlCompiler::new(SqlContext::default());
+    let mut compiler =
+        RulesSqlCompiler::new(SqlContext::default()).with_column_types(column_types.clone());
     compiler
         .compile(&ast)
         .map_err(|err| RepositoryError::RuleValidation {
@@ -46,6 +51,13 @@ fn validate_rule(name: &str, rule: &Option<String>) -> Result<(), RepositoryErro
         })?;
 
     Ok(())
+}
+
+fn rule_column_types(columns: &[Column]) -> HashMap<String, DataTypes> {
+    columns
+        .iter()
+        .map(|column| (column.name.clone(), column.data_type.clone()))
+        .collect()
 }
 
 #[derive(Debug, Clone)]
@@ -83,11 +95,12 @@ impl CollectionRepository {
         validate_identifier(&collection.name)?;
         validate_columns(&collection.columns)?;
 
-        validate_rule("list_rule", &collection.list_rule)?;
-        validate_rule("view_rule", &collection.view_rule)?;
-        validate_rule("create_rule", &collection.create_rule)?;
-        validate_rule("update_rule", &collection.update_rule)?;
-        validate_rule("delete_rule", &collection.delete_rule)?;
+        let column_types = rule_column_types(&collection.columns);
+        validate_rule("list_rule", &collection.list_rule, &column_types)?;
+        validate_rule("view_rule", &collection.view_rule, &column_types)?;
+        validate_rule("create_rule", &collection.create_rule, &column_types)?;
+        validate_rule("update_rule", &collection.update_rule, &column_types)?;
+        validate_rule("delete_rule", &collection.delete_rule, &column_types)?;
 
         let required_cols_for_auth_col = vec![
             Column {
@@ -352,84 +365,98 @@ impl CollectionRepository {
     ) -> Result<Collection, RepositoryError> {
         let mut tx = self.db.begin().await?;
 
-        let current = sqlx::query_as::<_, Collection>("SELECT * FROM _collections WHERE name = $1")
-            .bind(&current_name)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(RepositoryError::NotFound(
-                "Table does not exist".to_string(),
-            ))?;
+        // Run the whole update in an inner block so every early return rolls
+        // back explicitly instead of relying on a deferred drop rollback.
+        let result: Result<String, RepositoryError> = async {
+            let current = sqlx::query_as::<_, Collection>("SELECT * FROM _collections WHERE name = $1")
+                .bind(&current_name)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(RepositoryError::NotFound(
+                    "Table does not exist".to_string(),
+                ))?;
 
-        ensure_not_system_collection(&current)?;
+            ensure_not_system_collection(&current)?;
 
-        let next_name = payload.name.unwrap_or_else(|| current.name.clone());
-        validate_identifier(&next_name)?;
+            let next_name = payload.name.unwrap_or_else(|| current.name.clone());
+            validate_identifier(&next_name)?;
 
-        let next_fields = payload.columns.unwrap_or_else(|| current.fields.clone());
-        validate_columns(&next_fields)?;
+            let next_fields = payload.columns.unwrap_or_else(|| current.fields.clone());
+            validate_columns(&next_fields)?;
 
-        let next_list_rule = payload.list_rule.or(current.list_rule);
-        let next_view_rule = payload.view_rule.or(current.view_rule);
-        let next_create_rule = payload.create_rule.or(current.create_rule);
-        let next_update_rule = payload.update_rule.or(current.update_rule);
-        let next_delete_rule = payload.delete_rule.or(current.delete_rule);
+            let next_list_rule = payload.list_rule.or(current.list_rule);
+            let next_view_rule = payload.view_rule.or(current.view_rule);
+            let next_create_rule = payload.create_rule.or(current.create_rule);
+            let next_update_rule = payload.update_rule.or(current.update_rule);
+            let next_delete_rule = payload.delete_rule.or(current.delete_rule);
 
-        validate_rule("list_rule", &next_list_rule)?;
-        validate_rule("view_rule", &next_view_rule)?;
-        validate_rule("create_rule", &next_create_rule)?;
-        validate_rule("update_rule", &next_update_rule)?;
-        validate_rule("delete_rule", &next_delete_rule)?;
+            let column_types = rule_column_types(&next_fields);
+            validate_rule("list_rule", &next_list_rule, &column_types)?;
+            validate_rule("view_rule", &next_view_rule, &column_types)?;
+            validate_rule("create_rule", &next_create_rule, &column_types)?;
+            validate_rule("update_rule", &next_update_rule, &column_types)?;
+            validate_rule("delete_rule", &next_delete_rule, &column_types)?;
 
-        for col in &next_fields {
-            if col.data_type == DataTypes::Relation
-                && let Some(ref target) = col.related_to
-                && target != &next_name
-                && !self.exists(target).await
-            {
-                return Err(RepositoryError::OtherError(format!(
-                    "related collection '{}' does not exist",
-                    target
-                )));
+            for col in &next_fields {
+                if col.data_type == DataTypes::Relation
+                    && let Some(ref target) = col.related_to
+                    && target != &next_name
+                    && !self.exists(target).await
+                {
+                    return Err(RepositoryError::OtherError(format!(
+                        "related collection '{}' does not exist",
+                        target
+                    )));
+                }
+            }
+
+            let next_indexes: Vec<Column> = next_fields.iter().filter(|c| c.index).cloned().collect();
+
+            if current.name != next_name || current.fields != next_fields {
+                migrate_collection_table(
+                    &mut tx,
+                    &current.name,
+                    &next_name,
+                    &current.fields,
+                    &next_fields,
+                )
+                .await?;
+            }
+
+            let next_fields_json = serde_json::to_string(&next_fields)
+                .map_err(|e| RepositoryError::OtherError(format!("unable to serialize fields: {e}")))?;
+            let next_indexes_json = serde_json::to_string(&next_indexes).map_err(|e| {
+                RepositoryError::OtherError(format!("unable to serialize indexes: {e}"))
+            })?;
+
+            sqlx::query(
+                "UPDATE _collections SET name = $1, fields = $2::jsonb, indexes = $3::jsonb, list_rule = $4, view_rule = $5, create_rule = $6, update_rule = $7, delete_rule = $8, updated = now() WHERE id = $9",
+            )
+            .bind(&next_name)
+            .bind(&next_fields_json)
+            .bind(&next_indexes_json)
+            .bind(next_list_rule)
+            .bind(next_view_rule)
+            .bind(next_create_rule)
+            .bind(next_update_rule)
+            .bind(next_delete_rule)
+            .bind(&current.id)
+            .execute(&mut *tx)
+            .await?;
+            Ok(next_name)
+        }
+        .await;
+
+        match result {
+            Ok(next_name) => {
+                tx.commit().await?;
+                self.get_by_name(&next_name).await
+            }
+            Err(err) => {
+                let _ = tx.rollback().await;
+                Err(err)
             }
         }
-
-        let next_indexes: Vec<Column> = next_fields.iter().filter(|c| c.index).cloned().collect();
-
-        if current.name != next_name || current.fields != next_fields {
-            migrate_collection_table(
-                &mut tx,
-                &current.name,
-                &next_name,
-                &current.fields,
-                &next_fields,
-            )
-            .await?;
-        }
-
-        let next_fields_json = serde_json::to_string(&next_fields)
-            .map_err(|e| RepositoryError::OtherError(format!("unable to serialize fields: {e}")))?;
-        let next_indexes_json = serde_json::to_string(&next_indexes).map_err(|e| {
-            RepositoryError::OtherError(format!("unable to serialize indexes: {e}"))
-        })?;
-
-        sqlx::query(
-            "UPDATE _collections SET name = $1, fields = $2::jsonb, indexes = $3::jsonb, list_rule = $4, view_rule = $5, create_rule = $6, update_rule = $7, delete_rule = $8, updated = now() WHERE id = $9",
-        )
-        .bind(&next_name)
-        .bind(&next_fields_json)
-        .bind(&next_indexes_json)
-        .bind(next_list_rule)
-        .bind(next_view_rule)
-        .bind(next_create_rule)
-        .bind(next_update_rule)
-        .bind(next_delete_rule)
-        .bind(&current.id)
-        .execute(&mut *tx)
-        .await?;
-
-        tx.commit().await?;
-
-        self.get_by_name(&next_name).await
     }
 
     pub async fn delete(&self, name: String) -> Result<bool, RepositoryError> {
