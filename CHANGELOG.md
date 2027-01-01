@@ -4,6 +4,29 @@ All notable changes to Crabbase are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/) and this project uses
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.2.0] - 2027-01-01
+
+### Features
+- **ci:** Run full test suite on pull request head branch ([3745066](https://github.com/ropali/crabbase/commit/37450669d461e3f52b07b8f81296a3a835530432))
+
+### Bug Fixes
+- **geopoint:** Validate, canonicalize, and numerically filter/sort geopoint fields ([e85fcf3](https://github.com/ropali/crabbase/commit/e85fcf3b539bd7738fff69aecd2e4285e6c46462))
+
+### Documentation
+- **email:** Document rustls SMTP TLS trust and custom CA configuration ([111e6ee](https://github.com/ropali/crabbase/commit/111e6ee883789aec0c9b6027115535f640f1f5f2))
+
+### Performance
+- **build:** Reduce release binary size ([e4d2658](https://github.com/ropali/crabbase/commit/e4d2658a26a188cc379b459b122ceaa48c722026))
+
+### Refactoring
+- **backups:** Remove legacy "cloud" storage alias and use "s3" only ([6615093](https://github.com/ropali/crabbase/commit/6615093af7c7f3bb4d641fcd5c8c975c1b5062bd))
+
+### Testing
+- Add full-stack e2e suite ([121d326](https://github.com/ropali/crabbase/commit/121d3264ab017d90279aae0ff0df8bd883907975))
+
+### Tooling
+- Remove logging gaps doc ([2a4398a](https://github.com/ropali/crabbase/commit/2a4398ada363e53331705dff6220f6d493750dac))
+- **script:** Add version bump and explicit version support to release script ([4cdb8e1](https://github.com/ropali/crabbase/commit/4cdb8e1941e2f26af0aebd479a50122805bfa3a2))
 ## [0.1.0] - 2026-12-28
 
 ### Features
