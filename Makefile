@@ -26,10 +26,14 @@ release:
 	cd crates/admin-ui && CRABBASE_API_URL="/api" trunk build --release
 	cargo build --release
 
-# Tag the version in crabbase/Cargo.toml, push main + tag, trigger Release.
-# Bump the version in crabbase/Cargo.toml and commit first.
+# Bump/set the version, update Cargo.lock + CHANGELOG.md, commit, tag, and push
+# main + tag to trigger the Release workflow (defaults to a patch bump).
+# Usage:
+#   make release-tag                 # bump patch
+#   make release-tag version=minor   # or major
+#   make release-tag version=1.2.3   # complete version
 release-tag:
-	./scripts/release.sh
+	./scripts/release.sh $(if $(version),$(version))
 
 build:
 	cargo build
