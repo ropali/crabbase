@@ -4,6 +4,10 @@ All notable changes to Crabbase are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/) and this project uses
 [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.2.1] - 2027-01-01
+
+### Bug Fixes
+- **release:** Unify workspace version and require tests before publishing ([b3ee3c1](https://github.com/ropali/crabbase/commit/b3ee3c187574229864058302eba904b357266945))
 ## [0.2.0] - 2027-01-01
 
 ### Features
