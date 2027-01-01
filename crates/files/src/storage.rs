@@ -1,10 +1,15 @@
 use async_trait::async_trait;
-use aws_config::Region;
 use aws_credential_types::Credentials;
 use aws_sdk_s3::{
-    Client, config::Config, error::ProvideErrorMetadata, error::SdkError,
-    operation::upload_part::UploadPartOutput, presigning::PresigningConfig, primitives::ByteStream,
-    types::CompletedMultipartUpload, types::CompletedPart,
+    Client,
+    config::{Config, Region},
+    error::ProvideErrorMetadata,
+    error::SdkError,
+    operation::upload_part::UploadPartOutput,
+    presigning::PresigningConfig,
+    primitives::ByteStream,
+    types::CompletedMultipartUpload,
+    types::CompletedPart,
 };
 use aws_smithy_types::byte_stream::Length;
 use crabbase_db::repositories::files::FileBackend;

@@ -76,6 +76,13 @@ curl -X POST http://localhost:8989/api/settings/mail \
 ```
 
 - Port **465** uses implicit TLS; other ports use STARTTLS.
+- SMTP TLS uses rustls with the bundled Mozilla root store; OS-installed CA
+  certificates (for example `/etc/ssl/certs`) are not read and no OpenSSL
+  system libraries are required.
+- To trust a private or self-signed SMTP CA, set
+  `SSL_CERT_FILE=/path/to/ca-bundle.pem` in the environment before starting
+  Crabbase. The PEM file may contain one or more CA certificates. An invalid
+  file is logged and ignored, falling back to the public root store.
 - Saved settings apply immediately; no restart is needed.
 
 ## App settings

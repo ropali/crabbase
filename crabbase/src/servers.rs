@@ -20,6 +20,7 @@ use crate::config::Config;
 
 #[derive(RustEmbed, Clone)]
 #[folder = "../crates/admin-ui/dist"]
+#[compression = "zstd"]
 struct AdminAssets;
 
 /// Body for an unknown `/api/*` route.
