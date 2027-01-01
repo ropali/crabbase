@@ -4,14 +4,25 @@ default-members = ["crabbase"]
 resolver = "3"
 
 [workspace.dependencies]
-rust-embed = { version = "8.5.0", features = ["axum"] }
+rust-embed = { version = "8.5.0", features = ["axum", "compression"] }
 mime_guess = "2.0"
 
-tokio = { version = "1.51.1", features = ["full"] }
+tokio = { version = "1.51.1", features = [
+  "rt",
+  "rt-multi-thread",
+  "macros",
+  "net",
+  "fs",
+  "signal",
+  "process",
+  "time",
+  "sync",
+  "io-util",
+] }
 async-trait = "0.1.89"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 tower = "0.5.3"
-tower-http = { version = "0.6.8", features = ["cors", "trace", "limit", "fs"] }
+tower-http = { version = "0.6.8", features = ["cors", "trace", "limit"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 uuid = { version = "1.23.1", features = ["v4", "serde"] }
@@ -28,7 +39,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["json", "env-filter"] }
 tracing-appender = "0.2"
 clap = { version = "4.6.1", features = ["derive"] }
-jsonwebtoken = { version = "9" }
+jsonwebtoken = { version = "9", default-features = false }
 bcrypt = "0.15.1"
 sha2 = "0.11"
 rand = "0.9.5"
@@ -52,7 +63,7 @@ crabbase_realtime = { path = "crates/realtime" }
 dead_code = "allow"
 
 [profile.release]
-opt-level = 3     # Maximum optimization
+opt-level = "z"   # Optimize for binary size
 lto = "fat"       # Link-time optimization
 codegen-units = 1 # Single codegen unit for better optimization
 panic = "abort"   # Remove panic unwinding code

@@ -13,7 +13,10 @@ use crabbase_db::repositories::{
 use lettre::{
     Message, SmtpTransport, Transport,
     message::{Mailbox, MultiPart, SinglePart, header::ContentType},
-    transport::smtp::authentication::Credentials,
+    transport::smtp::{
+        authentication::Credentials,
+        client::{Certificate, Tls, TlsParameters},
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -601,14 +604,24 @@ impl AuthService {
         // transport failures to the caller.
         task::spawn_blocking(move || -> Result<(), APIError> {
             // Open a remote connection
-            let builder = if email_setting.smtp_port == 465 {
-                // Implicit TLS
-                SmtpTransport::relay(&email_setting.smtp_host)
-            } else {
-                // STARTTLS (port 587 or 25)
-                SmtpTransport::starttls_relay(&email_setting.smtp_host)
+            let mut tls_builder = TlsParameters::builder(email_setting.smtp_host.clone());
+            if let Some(ca_path) = std::env::var_os("SSL_CERT_FILE") {
+                if let Ok(pem) = std::fs::read(ca_path) {
+                    match Certificate::from_pem(&pem) {
+                        Ok(cert) => tls_builder = tls_builder.add_root_certificate(cert),
+                        Err(e) => {
+                            tracing::warn!(
+                                target: "crabbase_auth::security",
+                                action = "auth.email_failed",
+                                error = %e,
+                                "Ignoring invalid SSL_CERT_FILE for SMTP TLS"
+                            );
+                        }
+                    }
+                }
             }
-            .map_err(|e| {
+
+            let tls_parameters = tls_builder.build().map_err(|e| {
                 tracing::error!(
                     target: "crabbase_auth::security",
                     action = "auth.email_failed",
@@ -621,9 +634,17 @@ impl AuthService {
                     details: Value::String(format!("Error: {e}")),
                 }
             })?;
+            let tls = if email_setting.smtp_port == 465 {
+                // Implicit TLS
+                Tls::Wrapper(tls_parameters)
+            } else {
+                // STARTTLS (port 587 or 25)
+                Tls::Required(tls_parameters)
+            };
 
-            let mailer = builder
+            let mailer = SmtpTransport::builder_dangerous(email_setting.smtp_host.clone())
                 .port(email_setting.smtp_port)
+                .tls(tls)
                 .credentials(creds)
                 .build();
 

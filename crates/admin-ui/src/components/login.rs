@@ -281,7 +281,7 @@ pub fn login(props: &LoginProps) -> Html {
                     <div class="text-center mb-8 relative">
                         <div class="flex flex-col items-center gap-4">
                             <div class="flex items-center justify-center">
-                                <img src="/logo.png" alt="Crabbase Logo" class="w-20 h-20 object-contain drop-shadow-sm select-none" />
+                                <img src="/logo.webp" alt="Crabbase Logo" class="w-20 h-20 object-contain drop-shadow-sm select-none" />
                             </div>
                             <div>
                                 <h1 class="text-brand-lg text-primary mb-1">{"CRABBASE"}</h1>

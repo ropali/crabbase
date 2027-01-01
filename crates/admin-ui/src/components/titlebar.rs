@@ -50,7 +50,7 @@ pub fn titlebar(props: &TitlebarProps) -> Html {
             <div class="flex items-center gap-6">
               /* Crabbase logo */
               <div class="flex items-center gap-2.5 cursor-pointer select-none" onclick={click_nav("collections")}>
-                <img src="/logo.png" alt="Crabbase Logo" class="h-12 w-12 object-contain rounded" />
+                <img src="/logo.webp" alt="Crabbase Logo" class="h-12 w-12 object-contain rounded" />
                 <div class="text-brand-md text-on-primary dark:text-on-primary-container">
                   {"CRABBASE"}
                 </div>

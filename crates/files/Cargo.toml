@@ -15,8 +15,12 @@ serde_json = { workspace = true }
 tracing = { workspace = true }
 sha2 = { workspace = true }
 
-aws-config = "1"
-aws-sdk-s3 = "1"
+aws-sdk-s3 = { version = "1", default-features = false, features = [
+  "http-1x",
+  "rustls",
+  "default-https-client",
+  "rt-tokio",
+] }
 aws-credential-types = "1"
 
 # For uploading files from disk / streaming
