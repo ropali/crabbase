@@ -19,8 +19,13 @@ env:
   TARGET: x86_64-unknown-linux-gnu
 
 jobs:
+  test:
+    name: Run test suite
+    uses: ./.github/workflows/test.yml
+
   release:
     name: Build and publish release
+    needs: test
     runs-on: ubuntu-latest
 
     steps:

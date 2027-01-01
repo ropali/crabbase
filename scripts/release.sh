@@ -85,10 +85,15 @@ read_current_version() {
 import pathlib
 import re
 
-text = pathlib.Path("crabbase/Cargo.toml").read_text()
-match = re.search(r'(?m)^version = "([^"]+)"$', text)
+text = pathlib.Path("Cargo.toml").read_text()
+section = re.search(
+    r'(?ms)^\[workspace\.package\]\s*\n(.*?)(?=^\[|\Z)', text
+)
+if not section:
+    raise SystemExit("could not find [workspace.package] in Cargo.toml")
+match = re.search(r'(?m)^version = "([^"]+)"$', section.group(1))
 if not match:
-    raise SystemExit("could not find package version in crabbase/Cargo.toml")
+    raise SystemExit("could not find version in [workspace.package] in Cargo.toml")
 print(match.group(1))
 PY
 }
@@ -126,7 +131,7 @@ PY
 
 CURRENT_NUM="$(read_current_version)"
 if [[ ! "$CURRENT_NUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "error: crabbase/Cargo.toml version must look like X.Y.Z (got '$CURRENT_NUM')" >&2
+    echo "error: [workspace.package] version in Cargo.toml must look like X.Y.Z (got '$CURRENT_NUM')" >&2
     exit 1
 fi
 
@@ -147,19 +152,32 @@ if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&
 fi
 
 if [[ "$NUM" != "$CURRENT_NUM" ]]; then
-    # Update the [package] version in crabbase/Cargo.toml.
+    # Update the shared [workspace.package] version in Cargo.toml. All crates
+    # inherit this version so health checks, the admin UI, and tests match.
     python3 - "$NUM" <<'PY'
 import pathlib
 import re
 import sys
 
 num = sys.argv[1]
-path = pathlib.Path("crabbase/Cargo.toml")
-text = path.read_text()
-new_text, count = re.subn(r'(?m)^version = "[^"]+"$', f'version = "{num}"', text, count=1)
-if count != 1:
-    raise SystemExit("could not update package version in crabbase/Cargo.toml")
-path.write_text(new_text)
+path = pathlib.Path("Cargo.toml")
+lines = path.read_text().splitlines(keepends=True)
+in_section = False
+replaced = False
+for i, line in enumerate(lines):
+    stripped = line.strip()
+    if stripped == "[workspace.package]":
+        in_section = True
+        continue
+    if in_section and stripped.startswith("["):
+        break
+    if in_section and re.fullmatch(r'version = "[^"]+"\s*', line):
+        lines[i] = f'version = "{num}"\n'
+        replaced = True
+        break
+if not replaced:
+    raise SystemExit("could not update version in [workspace.package] in Cargo.toml")
+path.write_text("".join(lines))
 PY
 fi
 
@@ -169,7 +187,7 @@ cargo check -p crabbase --locked >/dev/null
 
 # Regenerate CHANGELOG.md for this version and commit it with the release.
 git cliff --tag "${VERSION}" --output CHANGELOG.md
-git add crabbase/Cargo.toml Cargo.lock CHANGELOG.md
+git add Cargo.toml Cargo.lock CHANGELOG.md
 if ! git diff --cached --quiet; then
     git commit -m "chore(release): ${VERSION}"
 fi
